@@ -2,7 +2,9 @@ CLAUDE.md
 
 plan.md
 
-.env
+# The token lives in .env. The wildcard also covers copies such as .env.bak.
+.env*
+!.env.example
 
 # Python environment and caches
 .venv/
