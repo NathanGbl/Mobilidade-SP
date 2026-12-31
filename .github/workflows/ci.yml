@@ -10,7 +10,9 @@ permissions:
   contents: read
 
 jobs:
-  # GitHub uses this job name in the rule that blocks a merge. Renaming it breaks the rule.
+  # The rule that protects main is in the GitHub settings and waits for a check named "check".
+  # If only this name changes, the rule keeps waiting for the old one, and every PR stays
+  # blocked even when all steps pass. Change the job name and the GitHub rule together.
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
