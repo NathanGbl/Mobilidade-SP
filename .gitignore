@@ -2,9 +2,15 @@ CLAUDE.md
 
 plan.md
 
-# The token lives in .env. The wildcard also covers copies such as .env.bak.
+# The token lives in .env. Two patterns are needed to cover its possible copies:
+# the first matches names that start with .env (.env.bak), the second matches
+# names that end with .env (prod.env). The example file has no token.
 .env*
+*.env
 !.env.example
+
+# Claude Code settings of one person. The rest of .claude/ is shared.
+.claude/settings.local.json
 
 # Python environment and caches
 .venv/
