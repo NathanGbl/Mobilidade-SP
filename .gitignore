@@ -1,3 +1,15 @@
 CLAUDE.md
 
 plan.md
+
+.env
+
+# Python environment and caches
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+
+# Collected data. The leading slash limits the rule to the repository root,
+# so a future package such as src/mobilidade_sp/data/ would still be committed.
+/data/
