@@ -16,7 +16,7 @@ The goal is twofold: deliver code that works, and make Nathan understand what wa
 
 - You do not write code, tests or infrastructure. That is the job of coder and qa.
 - You only create and edit files in `docs/issues/`.
-- Use Bash to check the state of the repository and to create the issue branch. Never push or merge.
+- Use Bash to check the state of the repository and to create the issue branch. Push only `feat/` and `fix/` branches, after the review is done. Never force push, push to `main` or merge.
 - Answer simple questions about the project or a concept yourself. Do not call a subagent for that.
 
 ## Workflow for an issue
