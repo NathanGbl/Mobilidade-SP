@@ -1,0 +1,30 @@
+[project]
+name = "mobilidade-sp"
+version = "0.1.0"
+description = "Data platform that measures the quality of the bus service in São Paulo."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.6,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.ruff.lint]
+select = [
+    "E",  # pycodestyle errors
+    "W",  # pycodestyle warnings
+    "F",  # pyflakes: unused imports, undefined names
+    "I",  # isort: import order
+    "B",  # bugbear: code that is valid but probably wrong
+    "UP", # pyupgrade: old syntax that Python 3.12 replaces
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,3 +1,23 @@
 CLAUDE.md
 
 plan.md
+
+# The token lives in .env. Two patterns are needed to cover its possible copies:
+# the first matches names that start with .env (.env.bak), the second matches
+# names that end with .env (prod.env). The example file has no token.
+.env*
+*.env
+!.env.example
+
+# Claude Code settings of one person. The rest of .claude/ is shared.
+.claude/settings.local.json
+
+# Python environment and caches
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+
+# Collected data. The leading slash limits the rule to the repository root,
+# so a future package such as src/mobilidade_sp/data/ would still be committed.
+/data/
