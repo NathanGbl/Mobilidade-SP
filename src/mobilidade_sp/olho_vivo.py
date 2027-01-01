@@ -155,13 +155,15 @@ class OlhoVivoClient:
         return attempt_call()
 
     def _try_login(self) -> httpx.Response:
-        _login_is_running.set(True)
+        before_login = _login_is_running.set(True)
         try:
             return self._send(
                 "POST", "/Login/Autenticar", params={"token": self._token}
             )
         finally:
-            _login_is_running.set(False)
+            # Not set(False): if this login ran inside another one, the outer login
+            # still needs the protection.
+            _login_is_running.reset(before_login)
 
     def _try_positions(self) -> httpx.Response:
         response = self._send("GET", "/Posicao")
