@@ -5,8 +5,8 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextvars import ContextVar
 from types import TracebackType
 from typing import Self
 
@@ -22,7 +22,7 @@ RETRY_WAITS_SECONDS = (1, 2, 4)
 MAX_ATTEMPTS = len(RETRY_WAITS_SECONDS) + 1
 
 # All the loggers of httpx and of httpcore, the library that httpx uses to connect.
-# Each name is listed because disabling a logger does not disable the ones below it.
+# Each name is listed because a filter on a logger does not apply to the ones below it.
 HTTP_LIBRARY_LOGGERS = (
     "httpx",
     "httpcore.connection",
@@ -31,6 +31,24 @@ HTTP_LIBRARY_LOGGERS = (
     "httpcore.proxy",
     "httpcore.socks",
 )
+
+# Each thread has its own value, so one login does not change what another thread logs.
+_login_is_running: ContextVar[bool] = ContextVar("login_is_running", default=False)
+
+
+def _is_outside_login(record: logging.LogRecord) -> bool:
+    """Logging filter: refuse the records that this thread creates during a login.
+
+    httpx logs the address of each call, and in the login the address has the token.
+    httpcore logs the response headers, where a redirect can repeat that address.
+    """
+    return not _login_is_running.get()
+
+
+# The filter is added once and stays, so there is no shared state to restore after a
+# login. It works at any log level.
+for _name in HTTP_LIBRARY_LOGGERS:
+    logging.getLogger(_name).addFilter(_is_outside_login)
 
 
 class OlhoVivoError(Exception):
@@ -137,10 +155,13 @@ class OlhoVivoClient:
         return attempt_call()
 
     def _try_login(self) -> httpx.Response:
-        with _http_libraries_silenced():
+        _login_is_running.set(True)
+        try:
             return self._send(
                 "POST", "/Login/Autenticar", params={"token": self._token}
             )
+        finally:
+            _login_is_running.set(False)
 
     def _try_positions(self) -> httpx.Response:
         response = self._send("GET", "/Posicao")
@@ -176,24 +197,6 @@ def _has_list_of_lines(body: bytes) -> bool:
         return False
     # An empty list is valid: it can mean that no bus is being tracked.
     return isinstance(snapshot, dict) and isinstance(snapshot.get("l"), list)
-
-
-@contextmanager
-def _http_libraries_silenced() -> Iterator[None]:
-    """Stop the logs of the HTTP libraries inside the block.
-
-    httpx logs the address of each call, and in the login the address has the token.
-    httpcore logs the response headers, where a redirect can repeat that address.
-    """
-    loggers = [logging.getLogger(name) for name in HTTP_LIBRARY_LOGGERS]
-    previous_states = [library_logger.disabled for library_logger in loggers]
-    for library_logger in loggers:
-        library_logger.disabled = True
-    try:
-        yield
-    finally:
-        for library_logger, was_disabled in zip(loggers, previous_states, strict=True):
-            library_logger.disabled = was_disabled
 
 
 def _describe(body: bytes) -> str:
