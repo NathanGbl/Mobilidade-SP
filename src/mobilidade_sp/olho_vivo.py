@@ -118,7 +118,11 @@ class OlhoVivoClient:
         self._has_session = True
 
     def fetch_positions(self) -> bytes:
-        """Return the body of GET /Posicao exactly as the API sent it."""
+        """Return the body of GET /Posicao, byte for byte as the API produced it.
+
+        If the API compresses the answer to send it, these are the bytes after
+        decompression.
+        """
         if not self._has_session:
             self.authenticate()
         response = self._with_retries(self._try_positions)
