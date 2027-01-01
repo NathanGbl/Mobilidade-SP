@@ -1,6 +1,6 @@
 # 002: Olho Vivo client
 
-Module 1, issue 2 of 4. Status: **approved by Nathan on 2026-12-31**. Changed on his decision during the review: the API version is a constant in the code.
+Module 1, issue 2 of 4. Status: **approved by Nathan on 2026-12-31**. Changed on his decisions during the review: the API version is a constant in the code, and the texts about the body, the login answer and invalid addresses are more precise.
 
 ## Goal
 
@@ -11,7 +11,7 @@ The platform can get the position of every bus from the Olho Vivo API, survive s
 | Call | Behavior | Source |
 | --- | --- | --- |
 | `POST /Login/Autenticar?token={token}` | the token goes in the URL | SPTrans documentation |
-| Login with a good token | body `true`, and a session cookie for the next calls | body: SPTrans documentation; cookie: to confirm in the real run |
+| Login with a good token | body `true`, and a session cookie for the next calls | body: SPTrans documentation; session: confirmed in a real run on 2026-12-31 |
 | Login with a bad token | **status 200** and body `false` | tested on 2026-12-31 |
 | `GET /Posicao` without login | status 401 | tested on 2026-12-31 |
 | `GET /Posicao` after login | JSON with `hr` (reference time) and `l` (list of lines, each with its vehicles in `vs`) | SPTrans documentation |
@@ -24,7 +24,7 @@ The platform can get the position of every bus from the Olho Vivo API, survive s
 | --- | --- |
 | `Settings` | immutable, with `token: str` and `base_url: str`. Its `repr` does not show the token |
 | `load_settings(environ: Mapping[str, str]) -> Settings` | reads `OLHO_VIVO_ACCESS_TOKEN` and `OLHO_VIVO_BASE_URL` |
-| `ConfigurationError` | raised when a variable is missing or blank, when the base URL does not start with `https://`, or when it has anything after the domain and the optional port, such as `/v2.1`. A single final `/` is accepted. The message names the variable and never shows the token |
+| `ConfigurationError` | raised when a variable is missing or blank, when the base URL does not start with `https://`, or when it has anything after the domain and the optional port, such as `/v2.1`. Also raised when the domain cannot be a real address, such as `https://1.2.3.999`, `https://a..test` or a part between dots with more than 63 characters. A single final `/` is accepted. The message names the variable and never shows the token |
 
 `OLHO_VIVO_BASE_URL` holds only the address of the server: `https://api.olhovivo.sptrans.com.br`. `.env.example` shows this value.
 
@@ -46,7 +46,7 @@ OlhoVivoClient(
 | Method | Output |
 | --- | --- |
 | `authenticate() -> None` | logs in, or raises an error |
-| `fetch_positions() -> bytes` | the body of `GET /Posicao`, **byte for byte as the API sent it**. Logs in first if there is no session |
+| `fetch_positions() -> bytes` | the body of `GET /Posicao`, **byte for byte as the API produced it**. If the API compresses the answer to send it, these are the bytes after decompression. Nothing else is changed. Logs in first if there is no session |
 
 ### Errors
 
@@ -54,7 +54,7 @@ All of them inherit from `OlhoVivoError`.
 
 | Error | When | Retry? |
 | --- | --- | --- |
-| `AuthenticationError` | login returns anything with status 200 other than `true`, login returns 401, or positions return 401 again right after a new login | no |
+| `AuthenticationError` | login returns anything with status 200 other than `true` (spaces and line breaks around it are ignored), login returns 401, or positions return 401 again right after a new login | no |
 | `TemporaryApiError` | a temporary failure is still there after the last attempt | already retried |
 | `PermanentApiError` | any other status that is not 200, such as 403 or 404 | no |
 
@@ -88,14 +88,15 @@ This issue creates no table. One result of `fetch_positions()` is one snapshot: 
 
 ## Definition of done
 
-- [ ] `fetch_positions()` logs in, sends the session cookie and returns exactly the bytes that the API sent.
+- [ ] `fetch_positions()` logs in, sends the session cookie and returns exactly the bytes that the API produced, after decompression if there is any.
 - [ ] A login that returns status 200 with `false` raises `AuthenticationError` after one attempt.
+- [ ] After a refused login, the same client logs in again on the next `fetch_positions()`.
 - [ ] Each temporary failure in the list is retried, with waits of 1, 2 and 4 seconds, and raises `TemporaryApiError` after 4 attempts.
 - [ ] If the API recovers before the last attempt, the data is returned with no error.
 - [ ] 403 and 404 raise `PermanentApiError` after one attempt.
 - [ ] An expired session leads to one new login and one repeated call. A second 401 raises `AuthenticationError`.
 - [ ] An empty list of lines is accepted.
-- [ ] Missing or blank settings, a base URL without `https://` and a base URL with a path such as `/v2.1` raise `ConfigurationError`.
+- [ ] Missing or blank settings, a base URL without `https://`, with a path such as `/v2.1` or with an impossible domain raise `ConfigurationError`.
 - [ ] With only the domain in the base URL, the login and positions calls go to `/v2.1/Login/Autenticar` and `/v2.1/Posicao`.
 - [ ] With all logs at `DEBUG`, the token does not appear in logs, error messages, tracebacks or the `repr` of the settings and the client.
 - [ ] The tests use no network, no real token and no real waiting, and the CI job `check` passes.
@@ -104,6 +105,7 @@ This issue creates no table. One result of `fetch_positions()` is one snapshot: 
 ## Out of scope
 
 - The 2-minute loop, saving files, UTC folders, gap records and the JSON log format (issue 003).
+- Two rules that issue 003 must define: how to keep the token out of error details that go beyond the normal traceback, such as local variables and `__context__`, and what happens to the next snapshot when one call takes longer than 2 minutes.
 - Docker (issue 004).
 - Other API calls: lines, stops and arrival forecasts.
 - Full validation of each field and quarantine (Module 7).
