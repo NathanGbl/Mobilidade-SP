@@ -26,6 +26,8 @@ The platform can get the position of every bus from the Olho Vivo API, survive s
 | `load_settings(environ: Mapping[str, str]) -> Settings` | reads `OLHO_VIVO_ACCESS_TOKEN` and `OLHO_VIVO_BASE_URL` |
 | `ConfigurationError` | raised when a variable is missing or blank, when the base URL does not start with `https://`, or when it has anything after the domain and the optional port, such as `/v2.1`. Also raised when the domain cannot be a real address, such as `https://1.2.3.999`, `https://a..test` or a part between dots with more than 63 characters. A single final `/` is accepted. The message names the variable and never shows the token |
 
+Known limit: an invalid domain that uses the `xn--` form, such as `https://xn--zz`, is not detected here and ends in an error of the HTTP library. The token is not shown.
+
 `OLHO_VIVO_BASE_URL` holds only the address of the server: `https://api.olhovivo.sptrans.com.br`. `.env.example` shows this value.
 
 ### Client: `mobilidade_sp.olho_vivo`
