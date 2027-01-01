@@ -688,6 +688,22 @@ def test_other_http_calls_are_still_logged_after_two_logins_at_the_same_time(
     assert any("https://other.example.test/page" in text for text in all_logs.texts)
 
 
+def test_logs_of_a_login_inside_another_login_do_not_show_the_token(
+    all_logs: AllLogs,
+) -> None:
+    def log_in_with_another_client(request: httpx.Request) -> httpx.Response:
+        with open_client(FakeApi(), SIGNS_TOKEN) as inner_client:
+            inner_client.authenticate()
+        return httpx.Response(200, content=b"true")
+
+    settings = Settings(token=SIGNS_TOKEN, base_url=BASE_URL)
+    transport = httpx.MockTransport(log_in_with_another_client)
+    with OlhoVivoClient(settings, transport=transport) as outer_client:
+        outer_client.authenticate()
+
+    assert [text for text in all_logs.texts if shows_token(text)] == []
+
+
 @pytest.mark.parametrize("login", [b"true", b"false"], ids=["accepted", "refused"])
 def test_other_http_calls_are_still_logged_after_one_login(
     login: bytes, all_logs: AllLogs
