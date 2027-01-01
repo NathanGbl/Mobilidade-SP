@@ -221,7 +221,13 @@ def main() -> None:
     except (ConfigurationError, OlhoVivoError) as error:
         # With a text, sys.exit prints it to stderr and ends with exit code 1.
         sys.exit(f"{type(error).__name__}: {error}")
-    print(_describe(body))
+
+    try:
+        summary = _describe(body)
+    except (KeyError, TypeError):
+        # The client only checks that "l" is a list. The summary needs more fields.
+        sys.exit('Unexpected body: "hr" or the "vs" of a line is missing or wrong')
+    print(summary)
 
 
 if __name__ == "__main__":
