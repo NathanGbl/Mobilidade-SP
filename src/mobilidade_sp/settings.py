@@ -3,6 +3,7 @@
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from ipaddress import IPv4Address
 
 TOKEN_VARIABLE = "OLHO_VIVO_ACCESS_TOKEN"
 BASE_URL_VARIABLE = "OLHO_VIVO_BASE_URL"
@@ -10,7 +11,7 @@ BASE_URL_VARIABLE = "OLHO_VIVO_BASE_URL"
 # https://, the domain, an optional port and an optional final slash. https is required
 # because the token travels in the login address, and a connection without encryption
 # would show it to the network.
-SERVER_ADDRESS = re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?")
+SERVER_ADDRESS = re.compile(r"https://(?P<domain>[A-Za-z0-9.-]+)(:[0-9]{1,5})?/?")
 
 
 class ConfigurationError(Exception):
@@ -27,13 +28,15 @@ class Settings:
 def load_settings(environ: Mapping[str, str]) -> Settings:
     token = _read_variable(environ, TOKEN_VARIABLE)
     base_url = _read_variable(environ, BASE_URL_VARIABLE)
-    if not SERVER_ADDRESS.fullmatch(base_url):
+    address = SERVER_ADDRESS.fullmatch(base_url)
+    if address is None or not _is_possible_domain(address["domain"]):
         # The message does not repeat the value: it can be a token pasted in the wrong
         # line of .env.
         raise ConfigurationError(
-            f"{BASE_URL_VARIABLE} must have only the address of the server, such as "
-            "https://api.olhovivo.sptrans.com.br. Remove anything after the domain, "
-            "such as /v2.1, because the code adds the API version"
+            f"{BASE_URL_VARIABLE} is not valid. It must start with https:// and have "
+            "only a real domain, such as https://api.olhovivo.sptrans.com.br. Remove "
+            "anything after the domain, such as /v2.1, because the code adds the API "
+            "version"
         )
     return Settings(token=token, base_url=base_url)
 
@@ -45,3 +48,19 @@ def _read_variable(environ: Mapping[str, str], name: str) -> str:
     if not value:
         raise ConfigurationError(f"{name} is missing or blank")
     return value
+
+
+def _is_possible_domain(domain: str) -> bool:
+    has_only_numbers = domain.replace(".", "").isdigit()
+    if has_only_numbers:
+        return _is_ipv4_address(domain)
+    # Rule of the internet domain names: each part between dots has 1 to 63 characters.
+    return all(1 <= len(part) <= 63 for part in domain.split("."))
+
+
+def _is_ipv4_address(text: str) -> bool:
+    try:
+        IPv4Address(text)
+    except ValueError:
+        return False
+    return True
