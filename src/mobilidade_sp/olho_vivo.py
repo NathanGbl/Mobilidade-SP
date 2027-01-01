@@ -16,6 +16,12 @@ from mobilidade_sp.settings import ConfigurationError, Settings, load_settings
 
 logger = logging.getLogger(__name__)
 
+# The version is not a setting: the paths, the fields and the login that this client
+# expects belong to it.
+API_VERSION = "v2.1"
+LOGIN_PATH = f"/{API_VERSION}/Login/Autenticar"
+POSITIONS_PATH = f"/{API_VERSION}/Posicao"
+
 TIMEOUT_SECONDS = 10
 # One wait between two attempts, so three waits mean at most four attempts.
 RETRY_WAITS_SECONDS = (1, 2, 4)
@@ -157,18 +163,16 @@ class OlhoVivoClient:
     def _try_login(self) -> httpx.Response:
         before_login = _login_is_running.set(True)
         try:
-            return self._send(
-                "POST", "/Login/Autenticar", params={"token": self._token}
-            )
+            return self._send("POST", LOGIN_PATH, params={"token": self._token})
         finally:
             # Not set(False): if this login ran inside another one, the outer login
             # still needs the protection.
             _login_is_running.reset(before_login)
 
     def _try_positions(self) -> httpx.Response:
-        response = self._send("GET", "/Posicao")
+        response = self._send("GET", POSITIONS_PATH)
         if response.status_code == 200 and not _has_list_of_lines(response.content):
-            raise TemporaryApiError("GET /Posicao failed with an invalid body")
+            raise TemporaryApiError(f"GET {POSITIONS_PATH} failed with an invalid body")
         return response
 
     def _send(
