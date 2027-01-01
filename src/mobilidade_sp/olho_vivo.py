@@ -193,7 +193,9 @@ class OlhoVivoClient:
 def _has_list_of_lines(body: bytes) -> bool:
     try:
         snapshot = json.loads(body)
-    except ValueError:  # Not JSON, or not valid text.
+    except (ValueError, RecursionError):
+        # ValueError: not JSON, or not valid text. RecursionError: too many levels of
+        # nesting for the parser, which no real snapshot has.
         return False
     # An empty list is valid: it can mean that no bus is being tracked.
     return isinstance(snapshot, dict) and isinstance(snapshot.get("l"), list)
