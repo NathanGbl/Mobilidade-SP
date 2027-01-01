@@ -2,6 +2,8 @@
 
 import json
 import logging
+import os
+import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -10,7 +12,7 @@ from typing import Self
 
 import httpx
 
-from mobilidade_sp.settings import Settings
+from mobilidade_sp.settings import ConfigurationError, Settings, load_settings
 
 logger = logging.getLogger(__name__)
 
@@ -192,3 +194,30 @@ def _http_libraries_silenced() -> Iterator[None]:
     finally:
         for library_logger, was_disabled in zip(loggers, previous_states, strict=True):
             library_logger.disabled = was_disabled
+
+
+def _describe(body: bytes) -> str:
+    snapshot = json.loads(body)
+    lines = snapshot["l"]
+    vehicles = sum(len(line["vs"]) for line in lines)
+    return (
+        f"Reference time: {snapshot['hr']}\n"
+        f"Lines: {len(lines)}\n"
+        f"Vehicles: {vehicles}\n"
+        f"Body size: {len(body)} bytes"
+    )
+
+
+def main() -> None:
+    """Manual check: make one real call and print a summary. It saves nothing."""
+    try:
+        with OlhoVivoClient(load_settings(os.environ)) as client:
+            body = client.fetch_positions()
+    except (ConfigurationError, OlhoVivoError) as error:
+        # With a text, sys.exit prints it to stderr and ends with exit code 1.
+        sys.exit(f"{type(error).__name__}: {error}")
+    print(_describe(body))
+
+
+if __name__ == "__main__":
+    main()
