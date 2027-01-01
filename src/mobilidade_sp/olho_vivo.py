@@ -1,0 +1,194 @@
+"""Client for Olho Vivo, the SPTrans API with the position of the buses."""
+
+import json
+import logging
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from types import TracebackType
+from typing import Self
+
+import httpx
+
+from mobilidade_sp.settings import Settings
+
+logger = logging.getLogger(__name__)
+
+TIMEOUT_SECONDS = 10
+# One wait between two attempts, so three waits mean at most four attempts.
+RETRY_WAITS_SECONDS = (1, 2, 4)
+MAX_ATTEMPTS = len(RETRY_WAITS_SECONDS) + 1
+
+# All the loggers of httpx and of httpcore, the library that httpx uses to connect.
+# Each name is listed because disabling a logger does not disable the ones below it.
+HTTP_LIBRARY_LOGGERS = (
+    "httpx",
+    "httpcore.connection",
+    "httpcore.http11",
+    "httpcore.http2",
+    "httpcore.proxy",
+    "httpcore.socks",
+)
+
+
+class OlhoVivoError(Exception):
+    """Base of all the errors of this client."""
+
+
+class AuthenticationError(OlhoVivoError):
+    """The API refused the token or the session."""
+
+
+class TemporaryApiError(OlhoVivoError):
+    """A failure that can disappear if the call is repeated."""
+
+
+class PermanentApiError(OlhoVivoError):
+    """A failure that repeating the call does not fix."""
+
+
+class OlhoVivoClient:
+    """Keeps one session with the API. Use it in a `with` block."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        transport: httpx.BaseTransport | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._token = settings.token
+        self._sleep = sleep
+        self._has_session = False
+        # httpx.Client keeps the session cookie from the login and sends it in the
+        # next calls.
+        self._http = httpx.Client(
+            base_url=settings.base_url,
+            transport=transport,
+            timeout=TIMEOUT_SECONDS,
+            # Following a redirect of the login could send the token to another server.
+            follow_redirects=False,
+        )
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        error_type: type[BaseException] | None,
+        error: BaseException | None,
+        error_traceback: TracebackType | None,
+    ) -> None:
+        self._http.close()
+
+    def authenticate(self) -> None:
+        """Log in, or raise an error."""
+        self._has_session = False
+        response = self._with_retries(self._try_login)
+        # The API answers a bad token with status 200 and the body "false", so the
+        # status alone does not prove that the login worked.
+        if response.status_code == 401 or response.content.strip() != b"true":
+            raise AuthenticationError("the API refused the login, check the token")
+        self._has_session = True
+
+    def fetch_positions(self) -> bytes:
+        """Return the body of GET /Posicao exactly as the API sent it."""
+        if not self._has_session:
+            self.authenticate()
+        response = self._with_retries(self._try_positions)
+
+        if response.status_code == 401:
+            # This is not a retry of a temporary failure, so it has no wait and no
+            # WARNING.
+            logger.info("The session expired, logging in again")
+            self.authenticate()
+            response = self._with_retries(self._try_positions)
+
+        if response.status_code == 401:
+            raise AuthenticationError(
+                "the API refused the session right after a new login"
+            )
+        return response.content
+
+    def _with_retries(
+        self, attempt_call: Callable[[], httpx.Response]
+    ) -> httpx.Response:
+        for attempt, wait_seconds in enumerate(RETRY_WAITS_SECONDS, start=1):
+            try:
+                return attempt_call()
+            except TemporaryApiError as error:
+                logger.warning(
+                    "%s (attempt %d of %d), trying again in %d s",
+                    error,
+                    attempt,
+                    MAX_ATTEMPTS,
+                    wait_seconds,
+                    extra={
+                        "attempt": attempt,
+                        "wait_seconds": wait_seconds,
+                        "reason": str(error),
+                    },
+                )
+            self._sleep(wait_seconds)
+        # The last attempt is outside the loop: if it fails, the error goes to the
+        # caller.
+        return attempt_call()
+
+    def _try_login(self) -> httpx.Response:
+        with _http_libraries_silenced():
+            return self._send(
+                "POST", "/Login/Autenticar", params={"token": self._token}
+            )
+
+    def _try_positions(self) -> httpx.Response:
+        response = self._send("GET", "/Posicao")
+        if response.status_code == 200 and not _has_list_of_lines(response.content):
+            raise TemporaryApiError("GET /Posicao failed with an invalid body")
+        return response
+
+    def _send(
+        self, method: str, path: str, params: dict[str, str] | None = None
+    ) -> httpx.Response:
+        """Make one attempt. The response that it returns has status 200 or 401."""
+        try:
+            response = self._http.request(method, path, params=params)
+        except httpx.RequestError as error:
+            # The text of an httpx error can have the full address, with the token.
+            # Only its type is used, and "from None" keeps it out of the traceback.
+            raise TemporaryApiError(
+                f"{method} {path} failed with {type(error).__name__}"
+            ) from None
+
+        status = response.status_code
+        if status == 429 or response.is_server_error:
+            raise TemporaryApiError(f"{method} {path} failed with status {status}")
+        if status not in (200, 401):
+            raise PermanentApiError(f"{method} {path} failed with status {status}")
+        return response
+
+
+def _has_list_of_lines(body: bytes) -> bool:
+    try:
+        snapshot = json.loads(body)
+    except ValueError:  # Not JSON, or not valid text.
+        return False
+    # An empty list is valid: it can mean that no bus is being tracked.
+    return isinstance(snapshot, dict) and isinstance(snapshot.get("l"), list)
+
+
+@contextmanager
+def _http_libraries_silenced() -> Iterator[None]:
+    """Stop the logs of the HTTP libraries inside the block.
+
+    httpx logs the address of each call, and in the login the address has the token.
+    httpcore logs the response headers, where a redirect can repeat that address.
+    """
+    loggers = [logging.getLogger(name) for name in HTTP_LIBRARY_LOGGERS]
+    previous_states = [library_logger.disabled for library_logger in loggers]
+    for library_logger in loggers:
+        library_logger.disabled = True
+    try:
+        yield
+    finally:
+        for library_logger, was_disabled in zip(loggers, previous_states, strict=True):
+            library_logger.disabled = was_disabled
