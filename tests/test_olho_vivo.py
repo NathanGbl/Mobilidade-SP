@@ -1,3 +1,4 @@
+import gzip
 import inspect
 import logging
 import time
@@ -211,7 +212,18 @@ def test_session_is_reused_by_the_next_calls() -> None:
 
 @pytest.mark.parametrize(
     "body",
-    [b"false", b"", b"null", b"1", b'"true"', b'{"ok": true}', b"<html>true</html>"],
+    [
+        b"false",
+        b"false\n",
+        b"",
+        b"\n",
+        b"null",
+        b"1",
+        b'"true"',
+        b"true false",
+        b'{"ok": true}',
+        b"<html>true</html>",
+    ],
 )
 def test_login_with_status_200_and_body_other_than_true_is_refused(body: bytes) -> None:
     api = FakeApi(logins=[body])
@@ -220,6 +232,16 @@ def test_login_with_status_200_and_body_other_than_true_is_refused(body: bytes) 
         client.authenticate()
 
     assert api.events == ["login"]
+
+
+@pytest.mark.parametrize("body", [b"true\n", b"\r\ntrue\r\n", b"  true  "])
+def test_spaces_and_line_breaks_around_true_are_ignored(body: bytes) -> None:
+    api = FakeApi(logins=[body])
+
+    with open_client(api) as client:
+        assert client.fetch_positions() == SNAPSHOT
+
+    assert api.events == ["login", "positions"]
 
 
 def test_login_with_status_401_is_refused_after_one_attempt() -> None:
@@ -240,7 +262,40 @@ def test_positions_are_not_requested_when_login_is_refused() -> None:
     assert api.events == ["login"]
 
 
+@pytest.mark.parametrize("refusal", [b"false", 401])
+def test_next_fetch_logs_in_again_after_a_refused_login(refusal: Reply) -> None:
+    api = FakeApi(logins=[refusal, b"true"])
+
+    with open_client(api) as client:
+        with pytest.raises(AuthenticationError):
+            client.fetch_positions()
+        api.events.clear()
+        body = client.fetch_positions()
+
+    assert body == SNAPSHOT
+    assert api.events == ["login", "positions"]
+
+
 # Expired session
+
+
+@pytest.mark.parametrize("refusal", [b"false", 401])
+def test_next_fetch_starts_with_a_login_if_the_session_was_not_renewed(
+    refusal: Reply,
+) -> None:
+    api = FakeApi(
+        logins=[b"true", refusal, b"true"], positions=[SNAPSHOT, 401, SNAPSHOT]
+    )
+
+    with open_client(api) as client:
+        client.fetch_positions()
+        with pytest.raises(AuthenticationError):
+            client.fetch_positions()
+        api.events.clear()
+        body = client.fetch_positions()
+
+    assert body == SNAPSHOT
+    assert api.events == ["login", "positions"]
 
 
 def test_expired_session_leads_to_one_new_login_and_one_repeated_call() -> None:
@@ -389,6 +444,53 @@ def test_connection_lost_in_the_middle_of_the_body_is_retried() -> None:
         assert client.fetch_positions() == SNAPSHOT
 
     assert api.events == ["login", "positions", 1, "positions"]
+
+
+def open_client_with_gzip_positions(api: FakeApi, sent: bytes) -> OlhoVivoClient:
+    """The API answers every positions call with `sent` and says that it is gzip."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        response = api.handle(request)
+        if request.method == "GET":
+            headers = {"Content-Encoding": "gzip"}
+            return httpx.Response(200, stream=httpx.ByteStream(sent), headers=headers)
+        return response
+
+    settings = Settings(token=FAKE_TOKEN, base_url=BASE_URL)
+    transport = httpx.MockTransport(handle)
+    return OlhoVivoClient(settings, transport=transport, sleep=api.events.append)
+
+
+def test_compressed_positions_are_returned_decompressed() -> None:
+    api = FakeApi()
+
+    with open_client_with_gzip_positions(api, gzip.compress(SNAPSHOT)) as client:
+        assert client.fetch_positions() == SNAPSHOT
+
+    assert api.events == ["login", "positions"]
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        b"this is not gzip",
+        gzip.compress(SNAPSHOT)[:60],
+        # The last 8 bytes of gzip are a checksum and the size of the content.
+        gzip.compress(SNAPSHOT)[:-8] + b"\x00" * 8,
+    ],
+    ids=["not_gzip", "cut_in_the_middle", "wrong_checksum"],
+)
+def test_damaged_compressed_positions_are_retried(sent: bytes) -> None:
+    api = FakeApi()
+
+    with (
+        open_client_with_gzip_positions(api, sent) as client,
+        pytest.raises(TemporaryApiError),
+    ):
+        client.fetch_positions()
+
+    positions_calls = ["positions", 1, "positions", 2, "positions", 4, "positions"]
+    assert api.events == ["login", *positions_calls]
 
 
 def test_empty_list_of_lines_is_valid() -> None:

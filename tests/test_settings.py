@@ -81,6 +81,60 @@ def test_base_url_can_have_a_port_and_one_final_slash(base_url: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "domain",
+    ["api-v2.example.test", "127.0.0.1", "localhost:8443", "a" * 63 + ".test"],
+    ids=["hyphen", "ipv4", "localhost_with_port", "part_with_63_characters"],
+)
+def test_base_url_with_a_possible_domain_is_accepted(domain: str) -> None:
+    base_url = f"https://{domain}"
+
+    settings = load_settings({**valid_environ(), URL_VARIABLE: base_url})
+
+    assert settings.base_url == base_url
+
+
+@pytest.mark.parametrize(
+    "domain",
+    [
+        "1.2.3.999",
+        "999.999.999.999",
+        "1.2.3.999:8443",
+        "a..test",
+        ".example.test",
+        "a" * 64 + ".test",
+    ],
+    ids=[
+        "ipv4_with_999",
+        "ipv4_with_only_999",
+        "ipv4_with_999_and_port",
+        "two_dots_together",
+        "starts_with_a_dot",
+        "part_with_64_characters",
+    ],
+)
+def test_base_url_with_an_impossible_domain_is_refused_and_not_shown(
+    domain: str,
+) -> None:
+    with pytest.raises(ConfigurationError, match=URL_VARIABLE) as caught:
+        load_settings({**valid_environ(), URL_VARIABLE: f"https://{domain}"})
+
+    assert domain not in repr(caught.value)
+    assert domain not in "".join(traceback.format_exception(caught.value))
+
+
+def test_long_token_pasted_as_the_domain_is_refused_and_not_shown() -> None:
+    long_token = "f4ke" * 16  # 64 characters, one more than a domain part can have.
+
+    with pytest.raises(ConfigurationError, match=URL_VARIABLE) as caught:
+        load_settings(
+            {TOKEN_VARIABLE: long_token, URL_VARIABLE: f"https://{long_token}"}
+        )
+
+    assert long_token not in repr(caught.value)
+    assert long_token not in "".join(traceback.format_exception(caught.value))
+
+
+@pytest.mark.parametrize(
     "after_the_domain",
     [
         "/v2.1",
@@ -115,6 +169,8 @@ def test_base_url_with_anything_after_the_domain_is_refused(
         f"https://api.example.test/{FAKE_TOKEN}",
         f"https://api.example.test/v2.1/Login/Autenticar?token={FAKE_TOKEN}",
         f"https://api.example.test#{FAKE_TOKEN}",
+        f"https://{FAKE_TOKEN}@api.example.test",
+        f"https://user:{FAKE_TOKEN}@api.example.test",
     ],
     ids=[
         "missing",
@@ -123,6 +179,8 @@ def test_base_url_with_anything_after_the_domain_is_refused(
         "token_in_path",
         "token_in_query",
         "token_in_fragment",
+        "token_as_user",
+        "token_as_password",
     ],
 )
 def test_configuration_error_never_shows_the_token(wrong_base_url: str | None) -> None:
