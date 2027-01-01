@@ -3,6 +3,8 @@ import logging
 import time
 import traceback
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from urllib.parse import unquote
 
 import httpcore
@@ -53,6 +55,7 @@ INVALID_BODIES = [
     pytest.param(b"<html>Service unavailable</html>", id="html"),
     pytest.param(SNAPSHOT[:40], id="cut_in_the_middle"),
     pytest.param(b'{"hr": "\xff", "l": []}', id="not_utf8"),
+    pytest.param(b"[" * 200_000, id="too_many_levels"),
     pytest.param(b"null", id="null"),
     pytest.param(b"[]", id="list_instead_of_object"),
     pytest.param(b'{"hr": "14:05"}', id="without_l"),
@@ -483,7 +486,7 @@ class AllLogs(logging.Handler):
     def __init__(self) -> None:
         super().__init__(logging.DEBUG)
         self.texts: list[str] = []
-        self.levels: dict[logging.Logger, int] = {}
+        self.states: dict[logging.Logger, tuple[int, bool]] = {}
 
     def emit(self, record: logging.LogRecord) -> None:
         fields = [f"{name}={value!s} {value!r}" for name, value in vars(record).items()]
@@ -496,15 +499,17 @@ class AllLogs(logging.Handler):
             for name in [*names, *logging.root.manager.loggerDict]
         ]
         for logger in [logging.root, *known]:
-            if logger not in self.levels:
-                self.levels[logger] = logger.level
+            if logger not in self.states:
+                self.states[logger] = (logger.level, logger.disabled)
                 logger.addHandler(self)
             logger.setLevel(logging.DEBUG)
 
     def stop(self) -> None:
-        for logger, level in self.levels.items():
+        # A logger that one test leaves disabled must not hide a leak from the next.
+        for logger, (level, disabled) in self.states.items():
             logger.removeHandler(self)
             logger.setLevel(level)
+            logger.disabled = disabled
 
 
 @pytest.fixture
@@ -627,6 +632,78 @@ def test_connection_library_logs_do_not_show_the_token(
             client.authenticate()
 
     assert [text for text in all_logs.texts if shows_token(text)] == []
+
+
+def log_in_with_two_clients_at_the_same_time(first_to_finish: str) -> None:
+    """Start login A, then login B, and only then let one of them finish.
+
+    The events force this order. Their timeout only matters if something breaks.
+    """
+    started = {"A": Event(), "B": Event()}
+    first_finished = Event()
+
+    def log_in(name: str) -> None:
+        def answer(request: httpx.Request) -> httpx.Response:
+            started[name].set()
+            assert started["B"].wait(timeout=10)
+            if name != first_to_finish:
+                assert first_finished.wait(timeout=10)
+            return httpx.Response(200, content=b"true")
+
+        settings = Settings(token=SIGNS_TOKEN, base_url=BASE_URL)
+        transport = httpx.MockTransport(answer)
+        with OlhoVivoClient(settings, transport=transport) as client:
+            client.authenticate()
+        if name == first_to_finish:
+            first_finished.set()
+
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        login_a = threads.submit(log_in, "A")
+        assert started["A"].wait(timeout=10)
+        login_b = threads.submit(log_in, "B")
+        login_a.result(timeout=30)
+        login_b.result(timeout=30)
+
+
+@pytest.mark.parametrize("first_to_finish", ["A", "B"])
+def test_logs_of_two_logins_at_the_same_time_do_not_show_the_token(
+    first_to_finish: str, all_logs: AllLogs
+) -> None:
+    log_in_with_two_clients_at_the_same_time(first_to_finish)
+
+    assert [text for text in all_logs.texts if shows_token(text)] == []
+
+
+@pytest.mark.parametrize("first_to_finish", ["A", "B"])
+def test_other_http_calls_are_still_logged_after_two_logins_at_the_same_time(
+    first_to_finish: str, all_logs: AllLogs
+) -> None:
+    log_in_with_two_clients_at_the_same_time(first_to_finish)
+    all_logs.texts.clear()
+
+    transport = httpx.MockTransport(lambda request: httpx.Response(200))
+    with httpx.Client(transport=transport) as other_client:
+        other_client.get("https://other.example.test/page")
+
+    assert any("https://other.example.test/page" in text for text in all_logs.texts)
+
+
+@pytest.mark.parametrize("login", [b"true", b"false"], ids=["accepted", "refused"])
+def test_other_http_calls_are_still_logged_after_one_login(
+    login: bytes, all_logs: AllLogs
+) -> None:
+    with open_client(FakeApi(logins=[login]), SIGNS_TOKEN) as client:
+        try:
+            client.authenticate()
+        except AuthenticationError:
+            assert login == b"false"
+    all_logs.texts.clear()
+
+    transport = httpx.MockTransport(lambda request: httpx.Response(200))
+    with httpx.Client(transport=transport) as other_client:
+        other_client.get("https://other.example.test/page")
+
+    assert any("https://other.example.test/page" in text for text in all_logs.texts)
 
 
 def test_client_text_does_not_show_the_token() -> None:

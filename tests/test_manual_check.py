@@ -100,6 +100,15 @@ def test_manual_check_saves_nothing(run_check: RunCheck, tmp_path: Path) -> None
         ),
         pytest.param({"positions": httpx.Response(403)}, id="permanent_failure"),
         pytest.param({"failure": httpx.ConnectError}, id="temporary_failure"),
+        # The client accepts these bodies, but the summary needs the missing fields.
+        pytest.param(
+            {"positions": httpx.Response(200, content=b'{"l": []}')},
+            id="body_without_hr",
+        ),
+        pytest.param(
+            {"positions": httpx.Response(200, content=b'{"hr": "14:05", "l": [{}]}')},
+            id="line_without_vs",
+        ),
     ],
 )
 def test_manual_check_failure_prints_a_reason_without_the_token(
