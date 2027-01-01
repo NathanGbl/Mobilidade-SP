@@ -1,6 +1,6 @@
 # 002: Olho Vivo client
 
-Module 1, issue 2 of 4. Status: **approved by Nathan on 2026-12-31**.
+Module 1, issue 2 of 4. Status: **approved by Nathan on 2026-12-31**. Changed on his decision during the review: the API version is a constant in the code.
 
 ## Goal
 
@@ -24,9 +24,13 @@ The platform can get the position of every bus from the Olho Vivo API, survive s
 | --- | --- |
 | `Settings` | immutable, with `token: str` and `base_url: str`. Its `repr` does not show the token |
 | `load_settings(environ: Mapping[str, str]) -> Settings` | reads `OLHO_VIVO_ACCESS_TOKEN` and `OLHO_VIVO_BASE_URL` |
-| `ConfigurationError` | raised when a variable is missing or blank, or when the base URL does not start with `https://`. The message names the variable and never shows the token |
+| `ConfigurationError` | raised when a variable is missing or blank, when the base URL does not start with `https://`, or when it has anything after the domain and the optional port, such as `/v2.1`. A single final `/` is accepted. The message names the variable and never shows the token |
+
+`OLHO_VIVO_BASE_URL` holds only the address of the server: `https://api.olhovivo.sptrans.com.br`. `.env.example` shows this value.
 
 ### Client: `mobilidade_sp.olho_vivo`
+
+`API_VERSION = "v2.1"` is a constant of this module. Every call goes to `{base_url}/{API_VERSION}/...`, for example `https://api.olhovivo.sptrans.com.br/v2.1/Posicao`. The version is in the code, and not in the settings, because the paths, the fields and the login that this client expects belong to that version.
 
 ```python
 OlhoVivoClient(
@@ -91,7 +95,8 @@ This issue creates no table. One result of `fetch_positions()` is one snapshot: 
 - [ ] 403 and 404 raise `PermanentApiError` after one attempt.
 - [ ] An expired session leads to one new login and one repeated call. A second 401 raises `AuthenticationError`.
 - [ ] An empty list of lines is accepted.
-- [ ] Missing or blank settings and a base URL without `https://` raise `ConfigurationError`.
+- [ ] Missing or blank settings, a base URL without `https://` and a base URL with a path such as `/v2.1` raise `ConfigurationError`.
+- [ ] With only the domain in the base URL, the login and positions calls go to `/v2.1/Login/Autenticar` and `/v2.1/Posicao`.
 - [ ] With all logs at `DEBUG`, the token does not appear in logs, error messages, tracebacks or the `repr` of the settings and the client.
 - [ ] The tests use no network, no real token and no real waiting, and the CI job `check` passes.
 - [ ] Nathan runs the manual check with his token and sees real numbers.
