@@ -11,6 +11,7 @@ import httpcore
 import httpx
 import pytest
 
+from mobilidade_sp import olho_vivo
 from mobilidade_sp.olho_vivo import (
     AuthenticationError,
     OlhoVivoClient,
@@ -18,10 +19,10 @@ from mobilidade_sp.olho_vivo import (
     PermanentApiError,
     TemporaryApiError,
 )
-from mobilidade_sp.settings import Settings
+from mobilidade_sp.settings import Settings, load_settings
 
 FAKE_TOKEN = "fake-token-for-tests"
-BASE_URL = "https://api.example.test/v2.1"
+BASE_URL = "https://api.example.test"
 
 # Strange spacing, an accent and a final newline: parsing this JSON and writing it
 # again would change the bytes.
@@ -86,7 +87,9 @@ class FakeApi:
         call = {
             ("POST", "/v2.1/Login/Autenticar"): "login",
             ("GET", "/v2.1/Posicao"): "positions",
-        }[request.method, request.url.path]
+        }.get((request.method, request.url.path))
+        if call is None:
+            pytest.fail(f"the API has no {request.method} {request.url.path}")
         self.events.append(call)
         self.requests.append(request)
         if len(self.requests) > 50:
@@ -123,6 +126,43 @@ def open_client(api: FakeApi, token: str = FAKE_TOKEN) -> OlhoVivoClient:
         transport=httpx.MockTransport(api.handle),
         sleep=api.events.append,
     )
+
+
+# Addresses
+
+
+# The version is literal text here, so changing the constant makes these tests fail.
+@pytest.mark.parametrize(
+    ("base_url", "server"),
+    [
+        ("https://api.example.test", "https://api.example.test"),
+        ("https://api.example.test/", "https://api.example.test"),
+        ("https://api.example.test:8443", "https://api.example.test:8443"),
+        ("https://api.example.test:8443/", "https://api.example.test:8443"),
+    ],
+)
+def test_calls_go_to_version_2_1_of_the_api(base_url: str, server: str) -> None:
+    calls = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        calls.append(f"{request.method} {request.url}")
+        body = b"true" if request.method == "POST" else SNAPSHOT
+        return httpx.Response(200, content=body)
+
+    settings = load_settings(
+        {"OLHO_VIVO_ACCESS_TOKEN": FAKE_TOKEN, "OLHO_VIVO_BASE_URL": base_url}
+    )
+    with OlhoVivoClient(settings, transport=httpx.MockTransport(answer)) as client:
+        client.fetch_positions()
+
+    assert calls == [
+        f"POST {server}/v2.1/Login/Autenticar?token=fake-token-for-tests",
+        f"GET {server}/v2.1/Posicao",
+    ]
+
+
+def test_api_version_is_a_constant_of_the_module() -> None:
+    assert olho_vivo.API_VERSION == "v2.1"
 
 
 # Login and session

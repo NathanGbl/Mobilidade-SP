@@ -37,6 +37,12 @@ def run_check(
         failure: type[httpx.TransportError] | None = None,
     ) -> tuple[int, str, str]:
         def answer(transport: object, request: httpx.Request) -> httpx.Response:
+            address = f"{request.url.host}{request.url.path}"
+            if address not in (
+                "api.example.test/v2.1/Login/Autenticar",
+                "api.example.test/v2.1/Posicao",
+            ):
+                pytest.fail(f"the API has no address {address}")
             if failure:
                 raise failure(f"failed at {request.url}", request=request)
             if request.method == "POST":
@@ -47,7 +53,7 @@ def run_check(
         monkeypatch.setattr(httpx.HTTPTransport, "handle_request", answer)
         monkeypatch.setattr(time, "sleep", lambda seconds: None)
         monkeypatch.setenv("OLHO_VIVO_ACCESS_TOKEN", FAKE_TOKEN)
-        monkeypatch.setenv("OLHO_VIVO_BASE_URL", "https://api.example.test/v2.1")
+        monkeypatch.setenv("OLHO_VIVO_BASE_URL", "https://api.example.test")
         monkeypatch.chdir(tmp_path)
         # Another test may have imported the module, and runpy warns about that.
         monkeypatch.delitem(sys.modules, "mobilidade_sp.olho_vivo", raising=False)

@@ -5,7 +5,7 @@ import pytest
 from mobilidade_sp.settings import ConfigurationError, Settings, load_settings
 
 FAKE_TOKEN = "fake-token-for-tests"
-BASE_URL = "https://api.example.test/v2.1"
+BASE_URL = "https://api.example.test"
 
 TOKEN_VARIABLE = "OLHO_VIVO_ACCESS_TOKEN"
 URL_VARIABLE = "OLHO_VIVO_BASE_URL"
@@ -53,8 +53,8 @@ def test_blank_variable_is_named_in_the_error(variable: str, blank: str) -> None
 @pytest.mark.parametrize(
     "base_url",
     [
-        "http://api.example.test/v2.1",
-        "api.example.test/v2.1",
+        "http://api.example.test",
+        "api.example.test",
         "ftp://api.example.test",
         "https:",
     ],
@@ -65,10 +65,65 @@ def test_base_url_without_https_is_refused(base_url: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://api.example.test",
+        "https://api.example.test/",
+        "https://api.example.test:8443",
+        "https://api.example.test:8443/",
+    ],
+)
+def test_base_url_can_have_a_port_and_one_final_slash(base_url: str) -> None:
+    settings = load_settings({**valid_environ(), URL_VARIABLE: base_url})
+
+    # The issue does not say if the final slash stays in the setting.
+    assert settings.base_url.rstrip("/") == base_url.rstrip("/")
+
+
+@pytest.mark.parametrize(
+    "after_the_domain",
+    [
+        "/v2.1",
+        "/v2.1/",
+        ":8443/v2.1",
+        "/v2.1/Posicao",
+        "//",
+        "?version=2.1",
+        "/?version=2.1",
+        "?",
+        "#v2.1",
+        "/#v2.1",
+        "#",
+    ],
+)
+def test_base_url_with_anything_after_the_domain_is_refused(
+    after_the_domain: str,
+) -> None:
+    base_url = f"https://api.example.test{after_the_domain}"
+
+    with pytest.raises(ConfigurationError, match=URL_VARIABLE):
+        load_settings({**valid_environ(), URL_VARIABLE: base_url})
+
+
+@pytest.mark.parametrize(
     "wrong_base_url",
     # The second case is someone pasting the token in the wrong line of .env.
-    [None, FAKE_TOKEN, f"http://api.example.test/?token={FAKE_TOKEN}"],
-    ids=["missing", "token_pasted_as_url", "token_inside_url"],
+    [
+        None,
+        FAKE_TOKEN,
+        f"http://api.example.test/?token={FAKE_TOKEN}",
+        f"https://api.example.test/{FAKE_TOKEN}",
+        f"https://api.example.test/v2.1/Login/Autenticar?token={FAKE_TOKEN}",
+        f"https://api.example.test#{FAKE_TOKEN}",
+    ],
+    ids=[
+        "missing",
+        "token_pasted_as_url",
+        "token_in_url_without_https",
+        "token_in_path",
+        "token_in_query",
+        "token_in_fragment",
+    ],
 )
 def test_configuration_error_never_shows_the_token(wrong_base_url: str | None) -> None:
     environ = valid_environ()
@@ -77,7 +132,7 @@ def test_configuration_error_never_shows_the_token(wrong_base_url: str | None) -
     else:
         environ[URL_VARIABLE] = wrong_base_url
 
-    with pytest.raises(ConfigurationError) as caught:
+    with pytest.raises(ConfigurationError, match=URL_VARIABLE) as caught:
         load_settings(environ)
 
     assert FAKE_TOKEN not in repr(caught.value)
