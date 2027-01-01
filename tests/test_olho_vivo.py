@@ -587,14 +587,28 @@ def test_logs_of_a_success_do_not_show_the_token(all_logs: AllLogs) -> None:
     assert [text for text in all_logs.texts if shows_token(text)] == []
 
 
-def test_connection_library_logs_do_not_show_the_token(all_logs: AllLogs) -> None:
-    """httpcore is the library below httpx, and MockTransport does not use it."""
+@pytest.mark.parametrize(
+    ("status_line", "error"),
+    [("200 OK", AuthenticationError), ("302 Found", PermanentApiError)],
+    ids=["refused", "redirected"],
+)
+def test_connection_library_logs_do_not_show_the_token(
+    status_line: str, error: type[OlhoVivoError], all_logs: AllLogs
+) -> None:
+    """httpcore is the library below httpx, and MockTransport does not use it.
+
+    It logs the response headers, and a redirect repeats the login address there.
+    """
 
     class HttpcoreTransport(httpx.BaseTransport):
         def __init__(self) -> None:
-            answer = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nfalse"
+            answer = (
+                f"HTTP/1.1 {status_line}\r\n"
+                f"Location: https://other.example.test/?token={SIGNS_TOKEN}\r\n"
+                "Content-Length: 5\r\n\r\nfalse"
+            )
             self.pool = httpcore.ConnectionPool(
-                network_backend=httpcore.MockBackend([answer])
+                network_backend=httpcore.MockBackend([answer.encode()])
             )
 
         def handle_request(self, request: httpx.Request) -> httpx.Response:
@@ -609,7 +623,7 @@ def test_connection_library_logs_do_not_show_the_token(all_logs: AllLogs) -> Non
     settings = Settings(token=SIGNS_TOKEN, base_url=BASE_URL)
     with OlhoVivoClient(settings, transport=HttpcoreTransport()) as client:
         all_logs.listen_to_every_logger()
-        with pytest.raises(AuthenticationError):
+        with pytest.raises(error):
             client.authenticate()
 
     assert [text for text in all_logs.texts if shows_token(text)] == []
