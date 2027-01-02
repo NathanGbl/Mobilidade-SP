@@ -4,9 +4,12 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address
+from pathlib import Path
 
 TOKEN_VARIABLE = "OLHO_VIVO_ACCESS_TOKEN"
 BASE_URL_VARIABLE = "OLHO_VIVO_BASE_URL"
+RAW_DATA_DIR_VARIABLE = "RAW_DATA_DIR"
+DEFAULT_RAW_DATA_DIR = "data/raw"
 
 # https://, the domain, an optional port and an optional final slash. https is required
 # because the token travels in the login address, and a connection without encryption
@@ -39,6 +42,14 @@ def load_settings(environ: Mapping[str, str]) -> Settings:
             "version"
         )
     return Settings(token=token, base_url=base_url)
+
+
+def raw_data_folder(environ: Mapping[str, str]) -> Path:
+    return _read_folder(environ, RAW_DATA_DIR_VARIABLE, DEFAULT_RAW_DATA_DIR)
+
+
+def _read_folder(environ: Mapping[str, str], name: str, default: str) -> Path:
+    return Path(environ.get(name, "").strip() or default)
 
 
 def _read_variable(environ: Mapping[str, str], name: str) -> str:

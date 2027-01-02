@@ -6,9 +6,8 @@ import os
 import signal
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import FrameType
 
 from mobilidade_sp.json_logs import configure_logging
@@ -19,7 +18,7 @@ from mobilidade_sp.olho_vivo import (
     TemporaryApiError,
 )
 from mobilidade_sp.raw_storage import Gap, GapReason, RawStorage, format_utc
-from mobilidade_sp.settings import ConfigurationError, load_settings
+from mobilidade_sp.settings import ConfigurationError, load_settings, raw_data_folder
 
 # Not __name__: it is "__main__" when this file runs as a program.
 logger = logging.getLogger("mobilidade_sp.collector")
@@ -29,9 +28,6 @@ INTERVAL_MINUTES = 2
 INTERVAL = timedelta(minutes=INTERVAL_MINUTES)
 START_TOLERANCE = timedelta(seconds=10)
 MAX_REFUSED_TOKENS_IN_A_ROW = 3
-
-RAW_DATA_DIR_VARIABLE = "RAW_DATA_DIR"
-DEFAULT_RAW_DATA_DIR = "data/raw"
 
 # The longest time that the program takes to notice a signal while it waits.
 MAX_SLEEP_SECONDS = 1
@@ -219,10 +215,6 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def _raw_data_folder(environ: Mapping[str, str]) -> Path:
-    return Path(environ.get(RAW_DATA_DIR_VARIABLE, "").strip() or DEFAULT_RAW_DATA_DIR)
-
-
 def main() -> None:
     """Collect until SIGTERM or SIGINT (Ctrl+C), and then end with exit code 0."""
     configure_logging(sys.stdout)
@@ -232,7 +224,7 @@ def main() -> None:
 
     try:
         settings = load_settings(os.environ)
-        storage = RawStorage(_raw_data_folder(os.environ))
+        storage = RawStorage(raw_data_folder(os.environ))
         with OlhoVivoClient(settings) as client:
             collector = Collector(
                 client.fetch_positions, storage, now=_utc_now, wait=stop_request.wait
