@@ -846,6 +846,33 @@ def test_logs_of_a_login_inside_another_login_do_not_show_the_token(
     assert [text for text in all_logs.texts if shows_token(text)] == []
 
 
+def test_logs_while_a_login_body_is_read_do_not_show_the_token(
+    all_logs: AllLogs,
+) -> None:
+    class BodyWithLogs(httpx.SyncByteStream):
+        """While it is read, another login runs and the library logs the address."""
+
+        def __init__(self, address: str) -> None:
+            self.address = address
+
+        def __iter__(self) -> Iterator[bytes]:
+            yield b"tr"
+            with open_client(FakeApi(), SIGNS_TOKEN) as inner_client:
+                inner_client.authenticate()
+            for name in ["httpx", "httpcore.http11"]:
+                logging.getLogger(name).info("reading the body of %s", self.address)
+            yield b"ue"
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=BodyWithLogs(str(request.url)))
+
+    settings = Settings(token=SIGNS_TOKEN, base_url=BASE_URL)
+    with OlhoVivoClient(settings, transport=httpx.MockTransport(answer)) as client:
+        client.authenticate()
+
+    assert [text for text in all_logs.texts if shows_token(text)] == []
+
+
 @pytest.mark.parametrize("login", [b"true", b"false"], ids=["accepted", "refused"])
 def test_other_http_calls_are_still_logged_after_one_login(
     login: bytes, all_logs: AllLogs
