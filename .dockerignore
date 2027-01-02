@@ -1,0 +1,8 @@
+# Refuse everything, and then accept only what the Dockerfile needs. A new file with a
+# secret stays out of the image even if nobody remembers this list.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+# Only Python files, so a .env or a __pycache__ inside src/ stays out too.
+!src/**/*.py
