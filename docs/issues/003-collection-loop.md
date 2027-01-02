@@ -11,7 +11,7 @@ The platform saves the position of every bus every 2 minutes, and each missing s
 ### Planned times
 
 - The interval is 2 minutes. Planned times are the even minutes of the UTC clock, with zero seconds: 02:04:00, 02:06:00.
-- The first planned time is the first one after the program starts. Each planned time is later than the one before, even if the clock of the machine goes back.
+- The first planned time is the first one after the program starts. A start exactly on a planned time uses the next one. Each planned time is later than the one before, even if the clock of the machine goes back.
 - A snapshot starts at most 10 seconds after its planned time. If the loop arrives later than that, for example because the previous call took too long or the machine was asleep, the planned time is missed. The loop never starts it late.
 
 ### Raw files: `mobilidade_sp.raw_storage`
@@ -40,7 +40,7 @@ The platform saves the position of every bus every 2 minutes, and each missing s
 | `last_planned_at` | UTC time | last missed time, equal to the first when only one was missed |
 | `missed_snapshots` | integer | how many planned times were missed |
 | `reason` | text | one of the values below |
-| `error_type` | text or null | class of the error, such as `TemporaryApiError` |
+| `error_type` | text or null | class of the error, such as `TemporaryApiError`. Null for `late` and `collector_stopped` |
 | `recorded_at` | UTC time | when the line was written |
 
 | `reason` | When |
@@ -65,7 +65,7 @@ Collector(
 
 - `now` returns the current time with a time zone. `wait(seconds)` waits and returns `True` if the program was asked to stop, like `threading.Event.wait`. Both exist so that tests need no real clock.
 - `run() -> None` collects until it is asked to stop.
-- After an API or storage error, it records the gap and continues at the next planned time.
+- After an API or storage error, it records the gap and continues at the next planned time. Each failed snapshot has its own gap. The third refused token has one too.
 - After `AuthenticationError` on 3 planned times in a row, it raises that error. Any other result between them starts the count again.
 - If a gap cannot be written, it logs an `ERROR` with the fields of the gap and continues.
 - An error that is not in this list is a bug: it is not hidden and ends the program.
@@ -85,7 +85,8 @@ Collector(
 
 - Always present: `timestamp` (UTC), `level`, `logger` and `message`. The fields of `extra` are added with their own names. A value that JSON does not support becomes text.
 - An error with a traceback has it in the field `traceback`, in the standard Python format.
-- **The token never appears.** The formatter never writes local variables, nor the hidden error behind a `raise ... from None`.
+- **The token never appears.** The formatter never writes local variables, nor the hidden error behind a `raise ... from None`. Code that raises an error must not put the token in its message: the formatter does not search for it.
+- `duration_seconds` is the time of the API call, including its retries.
 - Each saved snapshot creates one `INFO` record with `planned_at`, `vehicles`, `body_bytes`, `file_bytes` and `duration_seconds`. `vehicles` is null if the body has an unexpected shape, and the snapshot is saved anyway.
 - Each gap creates one `ERROR` record with the fields of the gap. For `late` and `collector_stopped` the level is `WARNING`.
 
