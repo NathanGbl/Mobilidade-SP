@@ -8,8 +8,9 @@ The data comes from two SPTrans sources:
 - **Olho Vivo API:** the position of the buses in real time.
 - **GTFS:** the official schedule, with lines, stops and timetables.
 
-**Status:** the project is at the start. The repository has the project structure and the
-automatic checks. The collector for the Olho Vivo API is the next step.
+**Status:** the project is at the start. The client for the Olho Vivo API can get the
+position of every bus. The collector that calls it every 2 minutes and saves the data is the
+next step.
 
 ## Install
 
@@ -41,3 +42,15 @@ machine.
 ```bash
 cp .env.example .env
 ```
+
+## Check the connection with the API
+
+This command makes one real call to the Olho Vivo API with the token in `.env`:
+
+```bash
+uv run --env-file .env python -m mobilidade_sp.olho_vivo
+```
+
+It prints the reference time, the number of lines, the number of vehicles and the size of the
+body in bytes. It saves nothing. If something fails, it prints the reason and ends with exit
+code 1. A short failure of the API is tried again, so the command can take some time to answer.

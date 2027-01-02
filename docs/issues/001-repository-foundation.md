@@ -34,7 +34,7 @@ Commands that must work, on a developer machine and in CI:
 | Variable | Meaning |
 | --- | --- |
 | `OLHO_VIVO_ACCESS_TOKEN` | access token from the SPTrans developer area |
-| `OLHO_VIVO_BASE_URL` | `https://api.olhovivo.sptrans.com.br/v2.1` |
+| `OLHO_VIVO_BASE_URL` | `https://api.olhovivo.sptrans.com.br` (issue 002 removed `/v2.1` from this value) |
 
 ## Grain and key
 
