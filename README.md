@@ -9,7 +9,8 @@ The data comes from two SPTrans sources:
 - **GTFS:** the official schedule, with lines, stops and timetables.
 
 **Status:** the project is at the start. The collector saves the position of every bus every
-2 minutes in files on your machine, with Docker or with one command.
+2 minutes in files on your machine, with Docker or with one command. Another command turns
+these files into Parquet tables.
 
 ## Install
 
@@ -146,3 +147,70 @@ cat data/raw/gaps/date=2027-01-01/gaps.jsonl
 `first_planned_at` and `last_planned_at` are the limits of the gap, and `missed_snapshots` is
 the number of planned times in it. If the gap file itself cannot be written, the gap is only
 in the logs.
+
+## Convert the positions to Parquet
+
+```bash
+uv run python -m mobilidade_sp.positions_parquet --date 2027-01-01
+uv run python -m mobilidade_sp.positions_parquet --date 2027-01-01 --end-date 2027-01-07
+```
+
+The first command converts one day and the second one an interval, with its last day. The dates
+are in UTC, as in the folders of the raw files. It needs no token and never changes the raw files.
+
+It reads `data/raw` and writes one file per hour in `data/parquet`, which Git ignores:
+
+```text
+data/parquet/posicoes/date=2027-01-01/hour=02/posicoes.parquet
+```
+
+- To use other folders, set `RAW_DATA_DIR` and `PARQUET_DATA_DIR` in `.env`, and add
+  `--env-file .env` after `uv run`.
+- Run it again at any time, for example after more snapshots arrive. Each file is replaced, so
+  nothing is duplicated.
+- The exit code is 0 if everything was read. It is 1 if a snapshot or an hour failed, and the logs
+  say which one: the others are still converted. It is 2 if the dates are wrong.
+
+### Columns
+
+One row is one position of one vehicle on one line. A position that the API repeats in the same
+hour appears once. The date and the hour of the folder are those of the planned time.
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `vehicle_id` | int64 | number of the vehicle |
+| `captured_at` | timestamp, UTC | when the vehicle sent the position |
+| `line_id` | int64 | number of the line in the API. Each direction has its own |
+| `line_code` | string | code on the sign, such as `8000-10` |
+| `direction` | int32 | 1 or 2, the direction of the line |
+| `destination_sign` | string | destination on the sign, as the API sends it in `lt0` |
+| `origin_sign` | string | origin on the sign, as the API sends it in `lt1` |
+| `accessible` | boolean | the vehicle is accessible |
+| `latitude`, `longitude` | float64 | the position. Values outside São Paulo are not removed |
+| `api_reference_time` | string | time of the answer of the API, in São Paulo, such as `23:06` |
+| `planned_at` | timestamp, UTC | planned time of the snapshot |
+| `source_file` | string | raw file of the row, inside the raw folder |
+
+`vehicle_id`, `captured_at`, `line_id`, `planned_at` and `source_file` always have a value.
+Positions without a valid vehicle, time or line are left out. The logs count them in
+`rows_invalid`.
+
+To see the first rows of a file that you have:
+
+```bash
+uv run python -c "import sys, pyarrow.parquet as pq; print(*pq.ParquetFile(sys.argv[1]).read().slice(0, 3).to_pylist(), sep='\n')" \
+  data/parquet/posicoes/date=2027-01-01/hour=02/posicoes.parquet
+```
+
+### Compare the sizes
+
+These commands print the bytes of one day as JSON, as compressed JSON and as Parquet:
+
+```bash
+day=posicoes/date=2027-01-01
+gunzip -c data/raw/$day/hour=*/*.json.gz | wc -c
+cat data/raw/$day/hour=*/*.json.gz | wc -c
+cat data/parquet/$day/hour=*/*.parquet | wc -c
+```
+
+Part of the difference is not compression: the Parquet files have no repeated positions.
