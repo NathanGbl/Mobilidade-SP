@@ -47,7 +47,7 @@ Not applicable. The files are the same as in issue 003.
 - [ ] In a fresh clone with a `.env`, `docker compose up -d` starts the collector, and the files appear in `data/raw`.
 - [ ] The files belong to the user of the machine.
 - [ ] The container does not run as `root`, and the image has no `.env`, token, data, tests or Git history.
-- [ ] `docker compose stop` ends it with exit code 0, and it does not start again alone.
+- [ ] `docker compose stop` ends it with exit code 0 (143 in about the first 0.1 second after the start, when nothing is running yet), and it does not start again alone.
 - [ ] A crash makes it start again, and the lost time is a `collector_stopped` gap.
 - [ ] A removed and created container continues with the same files.
 - [ ] The CI job `check` builds the image and passes.
