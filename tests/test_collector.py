@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -30,9 +31,9 @@ SNAPSHOT = (
 ReadLogs = Callable[[], list[dict[str, object]]]
 
 
-def at(time: str) -> datetime:
+def at(clock: str) -> datetime:
     """A time of 2027-01-01, in UTC."""
-    return datetime.fromisoformat(f"2027-01-01T{time}+00:00")
+    return datetime.fromisoformat(f"2027-01-01T{clock}+00:00")
 
 
 @dataclass
@@ -182,6 +183,32 @@ def test_start_just_after_a_planned_time_waits_for_the_next(tmp_path: Path) -> N
     assert read_gaps(tmp_path) == []
 
 
+def test_start_exactly_on_a_planned_time_uses_the_next(tmp_path: Path) -> None:
+    world = World(at("02:04"), stop_at=at("02:07"))
+
+    collect(tmp_path, world)
+
+    assert world.fetched_at == [at("02:06")]
+    assert saved_times(tmp_path) == [at("02:06")]
+
+
+def test_snapshot_does_not_start_early_if_the_clock_goes_back_during_the_wait(
+    tmp_path: Path,
+) -> None:
+    world = World(at("02:03"), stop_at=at("02:05"))
+    clock_changes = [at("02:01")]
+
+    def wait(seconds: float) -> bool:
+        stopped = world.wait(seconds)
+        if clock_changes:
+            world.time = clock_changes.pop()
+        return stopped
+
+    Collector(world.fetch, RawStorage(tmp_path), now=world.now, wait=wait).run()
+
+    assert world.fetched_at == [at("02:04")]
+
+
 def test_planned_times_cross_midnight_utc(tmp_path: Path) -> None:
     start = datetime(2026, 12, 31, 23, 57, tzinfo=UTC)
 
@@ -326,6 +353,17 @@ def test_client_error_makes_a_gap_and_the_loop_continues(
     assert saved_times(tmp_path) == [at("02:06")]
 
 
+def test_each_failed_snapshot_has_its_own_gap(tmp_path: Path) -> None:
+    calls = [Call(TemporaryApiError("status 500")) for _ in range(3)]
+
+    collect(tmp_path, World(at("02:03"), stop_at=at("02:09"), calls=calls))
+
+    assert [summary(gap) for gap in read_gaps(tmp_path)] == [
+        ("api_error", at(planned), at(planned), 1, "TemporaryApiError")
+        for planned in ["02:04", "02:06", "02:08"]
+    ]
+
+
 @pytest.fixture
 def first_save_fails(monkeypatch: pytest.MonkeyPatch) -> Callable[[Exception], None]:
     real_save = RawStorage.save_snapshot
@@ -396,9 +434,10 @@ def test_third_refused_token_in_a_row_raises_the_error(tmp_path: Path) -> None:
         collect(tmp_path, world)
 
     assert world.fetched_at == [at("02:04"), at("02:06"), at("02:08")]
-    gaps = read_gaps(tmp_path)
-    assert {gap["reason"] for gap in gaps} == {"authentication_error"}
-    assert missed_times(gaps) == [at("02:04"), at("02:06"), at("02:08")]
+    assert [summary(gap) for gap in read_gaps(tmp_path)] == [
+        ("authentication_error", at(planned), at(planned), 1, "AuthenticationError")
+        for planned in ["02:04", "02:06", "02:08"]
+    ]
 
 
 @pytest.mark.parametrize(
@@ -507,6 +546,16 @@ def test_time_without_collection_is_one_gap_written_at_the_start(
     assert saved_times(tmp_path) == [at("02:04"), at("02:12"), at("02:14")]
 
 
+def test_restart_after_one_missed_time_makes_a_gap_of_one(tmp_path: Path) -> None:
+    RawStorage(tmp_path).save_snapshot(at("02:04"), SNAPSHOT)
+
+    collect(tmp_path, World(at("02:07"), stop_at=at("02:09")))
+
+    assert [summary(gap) for gap in read_gaps(tmp_path)] == [
+        ("collector_stopped", at("02:06"), at("02:06"), 1, None)
+    ]
+
+
 def test_restart_after_days_makes_one_gap(tmp_path: Path) -> None:
     last = datetime(2026, 12, 29, 23, 58, tzinfo=UTC)
     RawStorage(tmp_path).save_snapshot(last, SNAPSHOT)
@@ -609,6 +658,27 @@ def test_each_snapshot_creates_one_info_record(
         assert record["duration_seconds"] >= 0
 
 
+def test_duration_is_the_time_of_the_api_call_without_the_write(
+    read_logs: ReadLogs, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    world = World(at("02:03"), stop_at=at("02:05:30"), calls=[Call(seconds=47)])
+    real_save = RawStorage.save_snapshot
+
+    def slow_save(self: RawStorage, planned_at: datetime, body: bytes) -> Path:
+        world.time += timedelta(seconds=20)
+        return real_save(self, planned_at, body)
+
+    monkeypatch.setattr(RawStorage, "save_snapshot", slow_save)
+    # The code can measure with any of these clocks. All of them follow the fake one.
+    monkeypatch.setattr(time, "monotonic", lambda: world.time.timestamp())
+    monkeypatch.setattr(time, "perf_counter", lambda: world.time.timestamp())
+
+    collect(tmp_path, world)
+
+    [record] = logs_with(read_logs(), "vehicles")
+    assert record["duration_seconds"] == pytest.approx(47, abs=0.01)
+
+
 def test_empty_list_of_lines_is_a_normal_snapshot_with_0_vehicles(
     read_logs: ReadLogs, tmp_path: Path
 ) -> None:
@@ -632,6 +702,7 @@ def test_empty_list_of_lines_is_a_normal_snapshot_with_0_vehicles(
         pytest.param(b"[]", id="list_instead_of_object"),
         pytest.param(b'{"hr": "14:05"}', id="without_l"),
         pytest.param(b'{"l": null}', id="l_is_null"),
+        pytest.param(b'{"l": {}}', id="l_is_an_object"),
         pytest.param(b'{"l": [1]}', id="line_is_a_number"),
         pytest.param(b'{"l": [{"c": "8000-10"}]}', id="line_without_vs"),
         pytest.param(b'{"l": [{"vs": null}]}', id="vs_is_null"),

@@ -160,6 +160,8 @@ def answer(transport, request):
         os._exit(99)
     if call == "login":
         reply = logins.pop(0) if len(logins) > 1 else logins[0]
+        if reply == "bug":
+            raise LookupError("an unexpected error")
         if reply == "no connection":
             # The address of the login has the token.
             raise httpx.ConnectError(f"failed at {request.url}", request=request)
@@ -273,6 +275,18 @@ def test_token_refused_2_times_does_not_end_the_program(tmp_path: Path) -> None:
 
     assert code == 0, output
     assert snapshot_names(tmp_path / "data/raw") == ["20270101T020800Z.json.gz"]
+
+
+def test_unexpected_error_ends_with_exit_code_1_and_a_json_traceback(
+    tmp_path: Path,
+) -> None:
+    code, output, counts = run_with_fakes(tmp_path, logins=["bug"], stop_at=1)
+
+    assert code == 1, output
+    assert counts == {"login": 1, "positions": 0}
+    [error] = [line for line in parse_json_lines(output) if line["level"] == "ERROR"]
+    assert "LookupError: an unexpected error" in error["traceback"]
+    assert FAKE_TOKEN not in output
 
 
 def test_output_of_a_failed_login_is_json_without_the_token(tmp_path: Path) -> None:
