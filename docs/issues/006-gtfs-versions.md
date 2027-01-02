@@ -52,10 +52,12 @@ A version is valid until the day before the next `valid_from`. This end is not s
 - Each file in the root of the ZIP with a name made of lowercase letters and `_`, plus `.txt`, becomes one table. Other files are ignored.
 - **Required tables:** `routes`, `trips`, `stops`, `stop_times` and `calendar`, with at least one row each. The others, such as `shapes` and `frequencies`, are converted if they exist, also with zero rows.
 - **Every column is text, and can be null.** An empty value becomes null. The names and the order of the columns come from the file, without spaces around the names. Values are not changed: `"0123"` keeps its zero, `"25:10:00"` is a normal time in GTFS, and spaces stay. The rows keep the order of the file.
-- The text is UTF-8, with or without BOM. Quotes follow the CSV rules, also with commas or line breaks inside. Empty lines are ignored.
-- **Refused:** a file that is not a ZIP or is damaged, a missing or empty required table, a text that is not UTF-8, a table with no header, with an empty or repeated column name, or a row with more or fewer values than the header. The message names the table, and the line when there is one.
+- The text is UTF-8, with or without BOM. Quotes follow the CSV rules, also with commas or line breaks inside. Lines with no characters are ignored.
+- **Refused:** a file that is not a ZIP or is damaged, a missing or empty required table, a text that is not UTF-8, a table with no header, with an empty or repeated column name, a row with more or fewer values than the header, quotes that break the CSV rules or never close, or a value too long for the CSV reader of Python (131,072 characters). Two files with the same name for one table, or a table protected by a password, are also refused. Damage in an ignored file does not matter.
+- The message names the table, and the line when there is one. Lines are counted as in the file, with the empty ones. If a value has line breaks, it is the last line of the row.
+- A refusal about a date names the date, and one about a file that does not exist names the file.
 - The whole content is checked before anything is written. A refused ZIP is not stored and creates no Parquet file.
-- If a write fails in the middle, running the command again without `--file` or with the same file completes the version.
+- If a write fails in the middle, running the command again without `--file` or with the same file completes the version. Until then, loading the same bytes on a later date writes nothing, and the `INFO` names the date of the version to complete.
 
 ## Grain and key
 
