@@ -64,3 +64,30 @@ Files: `Dockerfile`, `.dockerignore`, `compose.yaml` and `.github/workflows/ci.y
 4. **Optional: the container receives every variable of `.env`.**
    - Hint: which secrets may enter this file in later modules?
    - Look up: principle of least privilege.
+
+## Issue 005: positions in Parquet
+
+Files: `src/mobilidade_sp/positions_parquet.py` and `write_complete_file` in `src/mobilidade_sp/raw_storage.py`.
+
+### Questions
+
+1. **Prediction.** An hour has 30 snapshots. One vehicle is in all of them, always on the same line, but it sent a new `ta` only 12 times. One of the other 18 times, its `p` was null. What does this vehicle add to `rows_read`, `rows_invalid`, `rows_repeated` and `rows_written` in `HourResult`? Can the answer change depending on which snapshot had the null?
+2. **Prediction.** A vehicle sends a position at 02:57:50 and then loses its signal. The API repeats that position in the snapshots of 02:58, 03:00 and 03:02. How many rows exist in all the Parquet files, and in which folders? In Module 3, which columns will the silver layer use to keep only one, and will Spark need a shuffle for it?
+3. **Decision.** The folder uses the planned time and not `captured_at`. Imagine the opposite choice. To process one raw hour again, which Parquet files would you need to open, and what would happen to the rows that came from other raw hours?
+4. **Decision.** `SCHEMA` is written by hand, although `pyarrow` can find the types alone. Describe one hour where the automatic types would be different. What would you see later, when Spark reads many of these files together?
+5. **Failure.** You convert seven days. The disk becomes full while hour 05 of the third day is being written. What is in the folder of that hour, what happens to the next hours, and what is the exit code? After you free some space, which command do you run, and why is it safe? Use `write_complete_file` and `convert_days`.
+
+### Open points to decide
+
+1. **Important: a reading problem can replace a good file with a much smaller one.** See `if snapshots_read > 0` in `convert_hour`.
+   - Hint: an hour with 30 good snapshots gave 300 rows. With 29 of them unreadable, the new file had 10 rows. With all 30 unreadable, the older file stayed. Is "I cannot read it now" the same as "it is damaged"?
+   - Look up: transient and permanent errors, write-audit-publish.
+2. **Important, before the upload to Databricks: what happens to an hour that was already loaded and is converted again?**
+   - Hint: the path is the same and the content is new. What does the loading tool do with a path that it already knows? If you force it, what happens to the old rows?
+   - Look up: how `COPY INTO` and Auto Loader treat a changed file, `replaceWhere`, `MERGE`.
+3. **Important: the output does not show that an hour is incomplete.** See `_log_result` and `convert_days`.
+   - Hint: a full hour has 30 planned times. Run the command at 02:31 for the current day. How is the file of hour 02 different from a complete one? What does the command say about a day with no snapshots?
+   - Look up: data completeness, late-arriving data.
+4. **Important, with real data: do `destination_sign` and `origin_sign` say the truth?** See `lt0` and `lt1` in `snapshot_to_rows`.
+   - Hint: find a `line_code` that appears with `direction` 1 and 2. Do the two signs change places? If not, can "destination" be true for both?
+5. **Optional: strange values in the key.** See decisions 6 to 8 of the issue.

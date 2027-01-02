@@ -10,15 +10,16 @@ WORKDIR /app
 
 # The libraries change less than our code. In their own step, Docker reuses them from its
 # cache when only the code changes.
+# --no-default-groups leaves out the tools for tests and pyarrow. The collector uses neither.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project
+RUN uv sync --locked --no-default-groups --no-install-project
 
 # README.md is here because pyproject.toml names it, and the build of the package needs it.
 COPY README.md ./
 COPY src ./src
 # --no-editable copies our code into .venv. Without it, .venv would only point to src/,
 # which is not in the final image.
-RUN uv sync --locked --no-dev --no-editable
+RUN uv sync --locked --no-default-groups --no-editable
 
 FROM python:3.12.16-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 WORKDIR /app
