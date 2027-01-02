@@ -70,6 +70,11 @@ Collector(
 - If a gap cannot be written, it logs an `ERROR` with the fields of the gap and continues.
 - An error that is not in this list is a bug: it is not hidden and ends the program.
 
+### Time limit of a call: `mobilidade_sp.olho_vivo`
+
+- Each attempt, for login and for positions, lasts at most 30 seconds in total, from the start of the call to the last byte of the body. This is an addition to issue 002, where the 10 seconds limit only each wait for data, so a server that sends one byte per second could hold the collector forever.
+- The limit is checked each time data arrives, so an attempt can end up to 10 seconds after it. It ends as a temporary failure and follows the same retry rules, and its `reason` says that the time limit was reached.
+
 ### Command
 
 `uv run --env-file .env python -m mobilidade_sp.collector`
@@ -99,7 +104,7 @@ Add the `DTZ` rules to `ruff`. They refuse dates without a time zone.
 - **Snapshot file:** one answer of the API for one planned time. Key: the planned time in UTC.
 - **Gap line:** one sequence of planned times missed for the same reason. Key: `first_planned_at`.
 
-Each planned time since the first run is in a snapshot or in a gap, except when the gap itself could not be written.
+Each planned time since the first run is in a snapshot or in a gap, except when the gap itself could not be written. If the same planned time is in both, the snapshot wins: it can happen when the clock of the machine was wrong.
 
 ## Definition of done
 
@@ -109,6 +114,7 @@ Each planned time since the first run is in a snapshot or in a gap, except when 
 - [ ] Each reason in the table creates the right gap, and the loop continues.
 - [ ] Three refused tokens in a row stop the program with exit code 1. Two do not.
 - [ ] A call longer than 2 minutes creates a `late` gap, and the next snapshot starts at a normal planned time.
+- [ ] An answer that arrives very slowly ends after the time limit, is retried, and never holds the collector forever.
 - [ ] After a restart, the time without collection is one `collector_stopped` gap.
 - [ ] An empty list of lines is saved as a normal snapshot with 0 vehicles.
 - [ ] `SIGTERM` stops the real program with exit code 0.
@@ -124,6 +130,14 @@ Each planned time since the first run is in a snapshot or in a gap, except when 
 3. An empty list is saved as normal data. Strange values are a job for Module 7.
 4. Alerts are an `ERROR` log and an exit code for now. Real alerts come in Module 7.
 5. Folders and file names use the planned time in UTC. The snapshot of 23:06 on December 31 in São Paulo is in the folder of January 1.
+
+6. Each attempt of a call has a total limit of 30 seconds.
+7. A snapshot wins over a gap with the same planned time.
+
+## Known limits
+
+- **Wrong clock.** The loop trusts the clock of the machine. If the clock goes back, the loop waits until it reaches the next planned time again, without a gap. If a file has a date in the future, `collector_stopped` gaps are not written until that date.
+- **Damaged folder.** A complete gap line without the expected fields, or a file with another name pattern in an hour folder, stops the program at the start with an `ERROR`, until a person fixes it.
 
 ## Out of scope
 
