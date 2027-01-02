@@ -58,6 +58,10 @@ Not applicable. The files are the same as in issue 003.
 2. **3 minutes to stop.** A very slow API can need more, up to about 14 minutes. Then Docker kills the program, that snapshot is lost, and the next start records the gap.
 3. **The token is in an environment variable of the container.** A person with access to Docker on the machine can read it. A secret manager comes in Module 8.
 
+## Known limit
+
+A stop in the first second after a start can be ignored, because Python has not prepared the stop signal yet. Docker then waits the 3 minutes and kills the program. No data is lost, because no snapshot is running at that moment.
+
 ## Out of scope
 
 - A VM or any cloud resource.
