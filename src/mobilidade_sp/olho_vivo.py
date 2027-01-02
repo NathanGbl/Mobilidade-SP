@@ -22,7 +22,11 @@ API_VERSION = "v2.1"
 LOGIN_PATH = f"/{API_VERSION}/Login/Autenticar"
 POSITIONS_PATH = f"/{API_VERSION}/Posicao"
 
+# Limit of each wait for data. Each byte that arrives starts a new wait.
 TIMEOUT_SECONDS = 10
+# Limit of a whole attempt. Without it, a server that sends one byte per second would
+# hold the program forever.
+ATTEMPT_LIMIT_SECONDS = 30
 # One wait between two attempts, so three waits mean at most four attempts.
 RETRY_WAITS_SECONDS = (1, 2, 4)
 MAX_ATTEMPTS = len(RETRY_WAITS_SECONDS) + 1
@@ -184,7 +188,7 @@ class OlhoVivoClient:
     ) -> httpx.Response:
         """Make one attempt. The response that it returns has status 200 or 401."""
         try:
-            response = self._http.request(method, path, params=params)
+            response = self._request_with_time_limit(method, path, params)
         except httpx.RequestError as error:
             # The text of an httpx error can have the full address, with the token.
             # Only its type is used, and "from None" keeps it out of the traceback.
@@ -198,6 +202,32 @@ class OlhoVivoClient:
         if status not in (200, 401):
             raise PermanentApiError(f"{method} {path} failed with status {status}")
         return response
+
+    def _request_with_time_limit(
+        self, method: str, path: str, params: dict[str, str] | None
+    ) -> httpx.Response:
+        deadline = time.monotonic() + ATTEMPT_LIMIT_SECONDS
+        pieces = []
+        # The `with` block closes the answer, also when the limit ends it.
+        with self._http.stream(method, path, params=params) as response:
+            # The pieces as they arrive, still compressed. response.iter_bytes() would
+            # decompress them first, and it gives nothing, so nothing is checked, until
+            # there is enough data to decompress.
+            for piece in response.stream:
+                if time.monotonic() > deadline:
+                    raise TemporaryApiError(
+                        f"{method} {path} failed with the time limit of "
+                        f"{ATTEMPT_LIMIT_SECONDS} s"
+                    )
+                pieces.append(piece)
+        # A response built from the complete body decompresses it, as httpx does in a
+        # normal call.
+        return httpx.Response(
+            response.status_code,
+            headers=response.headers,
+            content=b"".join(pieces),
+            request=response.request,
+        )
 
 
 def _has_list_of_lines(body: bytes) -> bool:

@@ -13,6 +13,15 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.8",
 ]
+# Only for the conversion to Parquet. It is not in `dependencies` because the collector does
+# not use it, and it would more than double the size of the container image.
+parquet = [
+    "pyarrow>=27.0.0",
+]
+
+[tool.uv]
+# What `uv sync` and `uv run` install without extra options. The Dockerfile refuses them.
+default-groups = ["dev", "parquet"]
 
 [build-system]
 requires = ["uv_build>=0.11.6,<0.12.0"]
@@ -26,6 +35,7 @@ select = [
     "I",  # isort: import order
     "B",  # bugbear: code that is valid but probably wrong
     "UP", # pyupgrade: old syntax that Python 3.12 replaces
+    "DTZ", # datetimez: dates and times without a time zone
 ]
 
 [tool.pytest.ini_options]
