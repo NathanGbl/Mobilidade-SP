@@ -27,6 +27,7 @@ COPY --from=builder /app/.venv ./.venv
 ENV PATH="/app/.venv/bin:$PATH"
 # Any user that is not root. compose.yaml can choose another number.
 USER 1000:1000
-# As a list, Python is the main process and receives the stop signal. As plain text, a
-# shell would be the main process and would not pass the signal on.
+# As a list, Docker starts Python without a shell around it. The init process of
+# compose.yaml passes the stop signal only to the process it starts, and a shell there
+# could keep the signal for itself.
 CMD ["python", "-m", "mobilidade_sp.collector"]
