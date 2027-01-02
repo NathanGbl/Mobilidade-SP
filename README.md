@@ -65,6 +65,10 @@ The files in `data/` will belong to the user number 1000, the first user of most
 If `id -u` or `id -g` prints another number, write it in `.env` as `COLLECTOR_UID` or
 `COLLECTOR_GID` before you start. With the wrong number, the collector cannot write the files.
 
+**Never use 0.** It is the number of `root`, and the collector would run as `root`. If you are
+logged in as `root`, for example on a VM, `id -u` prints 0. Then leave the two variables out of
+`.env`, and give the folder to the user 1000 before you start: `chown -R 1000:1000 data`.
+
 | To | Run in the folder of the project |
 | --- | --- |
 | start | `docker compose up -d` |
@@ -74,6 +78,8 @@ If `id -u` or `id -g` prints another number, write it in `.env` as `COLLECTOR_UI
 | update the code | `git pull` and then `docker compose up -d --build` |
 | use a new value of `.env` | `docker compose up -d` |
 
+- **"Up" does not prove that data is being saved.** After the start, wait for the next even minute
+  and look for `Snapshot saved` in the logs. An `ERROR` there says what is wrong.
 - The files are in `data/raw`, as explained in [Where the files are](#where-the-files-are). They
   stay there when the container is removed.
 - **Use only one collector per folder.** The container and the command of the next section both
@@ -84,6 +90,10 @@ If `id -u` or `id -g` prints another number, write it in `.env` as `COLLECTOR_UI
   that, Docker kills the collector, and the next start records the gap.
 - If the API refuses the token, the collector ends and Docker starts it again, until you fix the
   token in `.env` and run `docker compose up -d`.
+- If `data/` was deleted while the collector was running, the logs show `No such file or
+  directory` and nothing is saved. Run `git checkout data` and then
+  `docker compose up -d --force-recreate`, because the container still uses the deleted folder.
+  The deleted files do not come back.
 
 ## Run the collector without Docker
 
