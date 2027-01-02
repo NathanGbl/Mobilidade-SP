@@ -1,5 +1,6 @@
 """Tests of `load_version`: one ZIP with the schedule becomes one version in Parquet."""
 
+import io
 import random
 import re
 import zipfile
@@ -404,6 +405,9 @@ def test_every_column_is_text_and_can_be_null(tmp_path: Path) -> None:
         pytest.param("NaN", id="word_nan"),
         pytest.param("N/A", id="word_not_available"),
         pytest.param("True", id="word_true"),
+        pytest.param("one\u2028two\x85three\x0bfour", id="other_line_separators"),
+        # The limit counts characters. In UTF-8 this value has two bytes for each one.
+        pytest.param("é" * 131_072, id="longest_value"),
         pytest.param("Praça da Sé", id="accents"),
     ],
 )
@@ -419,6 +423,13 @@ def test_empty_value_becomes_null_with_or_without_quotes(tmp_path: Path) -> None
     assert rows(tmp_path, "stops") == [("S1", None, None), (None, "Second", None)]
 
 
+def test_only_a_line_with_no_characters_is_not_a_row(tmp_path: Path) -> None:
+    # With one column, a line with an empty value in quotes or with spaces is a row.
+    load(tmp_path, gtfs(stops='stop_id\nS1\n\n""\n  \nS2\n'))
+
+    assert rows(tmp_path, "stops") == [("S1",), (None,), ("  ",), ("S2",)]
+
+
 def test_columns_keep_the_order_of_the_file_and_lose_the_spaces_around_the_names(
     tmp_path: Path,
 ) -> None:
@@ -432,6 +443,16 @@ def test_rows_keep_the_order_of_the_file_and_repeated_rows_stay(tmp_path: Path) 
     load(tmp_path, gtfs(stops="stop_id\nS3\nS1\nS2\nS1\n"))
 
     assert rows(tmp_path, "stops") == [("S3",), ("S1",), ("S2",), ("S1",)]
+
+
+def test_table_with_many_rows_has_all_of_them_in_order(tmp_path: Path) -> None:
+    # Enough rows to fail if the code works in parts and loses the end of one.
+    numbers = [str(number) for number in range(250_001)]
+
+    result = load(tmp_path, gtfs(stops="\n".join(["stop_id", *numbers])))
+
+    assert result.rows_by_table["stops"] == 250_001
+    assert read(tmp_path, "stops").column("stop_id").to_pylist() == numbers
 
 
 def test_quotes_can_have_commas_line_breaks_and_quotes_inside(tmp_path: Path) -> None:
@@ -457,6 +478,13 @@ def test_utf8_with_bom_gives_the_same_table_as_without(tmp_path: Path) -> None:
 
     assert read(tmp_path, "stops").column_names == ["stop_id", "stop_name"]
     assert rows(tmp_path, "stops") == [("S1", "Praça da Sé")]
+
+
+def test_bom_before_a_name_in_quotes_is_removed(tmp_path: Path) -> None:
+    load(tmp_path, gtfs(stops=b'\xef\xbb\xbf"stop_id","stop_name"\n"S1","First"\n'))
+
+    assert read(tmp_path, "stops").column_names == ["stop_id", "stop_name"]
+    assert rows(tmp_path, "stops") == [("S1", "First")]
 
 
 @pytest.mark.parametrize(
@@ -560,6 +588,115 @@ def test_empty_lines_count_for_the_line_in_the_message(tmp_path: Path) -> None:
     assert has_word("17", message)
 
 
+def test_line_in_the_message_is_the_last_one_of_a_row_with_line_breaks(
+    tmp_path: Path,
+) -> None:
+    # The good row is in lines 2 to 11, and the bad one in lines 12 to 17.
+    good = '"' + "a\n" * 9 + 'a",b\n'
+    bad = '"' + "a\n" * 5 + 'a"\n'
+
+    message = refuse(tmp_path, gtfs(stops="id,name\n" + good + bad + "c,d\n"))
+
+    assert has_word("17", message)
+
+
+@pytest.mark.parametrize("table", ["stops", "shapes"])
+@pytest.mark.parametrize(
+    "bad_row",
+    [
+        pytest.param('x,"never closes', id="never_closes"),
+        pytest.param('x,"closed" and more', id="text_after_the_quote"),
+        pytest.param('x,5" pipe', id="quote_in_a_value_without_quotes"),
+        pytest.param('x, "after a space"', id="space_before_the_quote"),
+        pytest.param('"good, ""value""",5" pipe', id="good_and_bad_quotes"),
+    ],
+)
+def test_quotes_that_break_the_csv_rules_are_refused_with_table_and_line(
+    bad_row: str, table: str, tmp_path: Path
+) -> None:
+    text = "id,name\n" + "a,b\n" * 15 + bad_row
+
+    message = refuse(tmp_path, gtfs(**{table: text}))
+
+    assert has_word(table, message)
+    assert has_word("17", message)
+
+
+def test_quote_that_never_closes_does_not_hide_the_next_rows(tmp_path: Path) -> None:
+    text = 'id\n"a\n' + "b\n" * 100
+
+    message = refuse(tmp_path, gtfs(stops=text))
+
+    assert has_word("stops", message)
+
+
+def test_value_longer_than_the_limit_is_refused_with_table_and_line(
+    tmp_path: Path,
+) -> None:
+    text = "id,name\n" + "a,b\n" * 15 + "x," + "y" * 131_073 + "\n"
+
+    message = refuse(tmp_path, gtfs(stops=text))
+
+    assert has_word("stops", message)
+    assert has_word("17", message)
+
+
+def test_lines_that_end_only_with_cr_are_refused(tmp_path: Path) -> None:
+    # Very old files end their lines like this. It must not become one long row.
+    message = refuse(tmp_path, gtfs(stops="stop_id,zone_id\rS1,Z\rS2,Z\r"))
+
+    assert has_word("stops", message)
+
+
+@pytest.mark.parametrize("table", ["stops", "shapes"])
+def test_two_files_for_one_table_are_refused(table: str, tmp_path: Path) -> None:
+    files = {f"{name}.txt": text for name, text in MINIMAL.items()}
+    files |= {f"{table}.txt": "id\n1\n", "x" * len(table) + ".txt": "id\n2\n"}
+    # Renamed in the bytes, because a dictionary cannot have the same name twice.
+    content = zip_files(files).replace(b"x" * len(table), table.encode())
+
+    message = refuse(tmp_path, content)
+
+    assert has_word(table, message)
+
+
+def with_password(name: str, files: dict[str, str | bytes]) -> bytes:
+    """A ZIP where this file says that it is encrypted."""
+    content = bytearray(zip_files(files))
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        header = archive.getinfo(name).header_offset
+    entry = content.rindex(name.encode()) - 46
+    assert content[header : header + 4] == b"PK\x03\x04"
+    assert content[entry : entry + 4] == b"PK\x01\x02"
+    # The first bit of the flags, in the header of the file and in the list of files.
+    content[header + 6] |= 1
+    content[entry + 8] |= 1
+    return bytes(content)
+
+
+@pytest.mark.parametrize("table", ["stops", "shapes"])
+def test_table_with_a_password_is_refused(table: str, tmp_path: Path) -> None:
+    files: dict[str, str | bytes] = {f"{t}.txt": text for t, text in MINIMAL.items()}
+    files.setdefault("shapes.txt", "shape_id\nP1\n")
+
+    message = refuse(tmp_path, with_password(f"{table}.txt", files))
+
+    assert has_word(table, message)
+
+
+def test_damage_or_password_in_an_ignored_file_does_not_matter(tmp_path: Path) -> None:
+    files: dict[str, str | bytes] = {f"{t}.txt": text for t, text in MINIMAL.items()}
+    damaged = zip_files(files | {"notes.pdf": "good text"}, zipfile.ZIP_STORED)
+    damaged = damaged.replace(b"good text", b"evil text")
+    protected = with_password("notes.pdf", files | {"notes.pdf": "secret"})
+
+    first = load(tmp_path, damaged, date(2027, 1, 2))
+    second = load(tmp_path, protected, date(2027, 2, 1))
+
+    assert dict(first.rows_by_table) == MINIMAL_ROWS
+    assert dict(second.rows_by_table) == MINIMAL_ROWS
+
+
 def test_refused_zip_does_not_change_older_versions(tmp_path: Path) -> None:
     load(tmp_path, A, date(2027, 1, 2))
 
@@ -605,6 +742,26 @@ def test_version_is_completed_after_a_failed_write(
     after = stored(tmp_path)
     for folder in ("raw", "parquet"):
         assert before[folder].items() <= after[folder].items()
+
+
+def test_same_bytes_on_a_later_date_name_the_version_to_complete(
+    tmp_path: Path, read_logs: ReadLogs
+) -> None:
+    obstacle = table_file(tmp_path, "stops") / "obstacle"
+    obstacle.parent.mkdir(parents=True)
+    obstacle.touch()
+    with pytest.raises((OSError, GtfsError)):
+        load(tmp_path, A)
+    obstacle.unlink()
+    obstacle.parent.rmdir()
+    before, logs_before = stored(tmp_path), len(read_logs())
+
+    result = load(tmp_path, A, date(2027, 2, 1))
+
+    assert stored(tmp_path) == before
+    assert (result.valid_from, dict(result.rows_by_table)) == (DAY, {})
+    new = read_logs()[logs_before:]
+    assert any(log["level"] == "INFO" and "2027-01-02" in str(log) for log in new)
 
 
 # Logs
