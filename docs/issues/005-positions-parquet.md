@@ -38,7 +38,7 @@ The raw snapshots become one table that is fast to read, with one row per positi
 | --- | --- | --- | --- |
 | `vehicle_id` | int64 | `p`, a number or a text with only digits | no |
 | `captured_at` | timestamp, microseconds, UTC | `ta` | no |
-| `line_id` | int64 | `cl` | no |
+| `line_id` | int64 | `cl`, with the same rule as `p` | no |
 | `line_code` | string | `c` | yes |
 | `direction` | int32 | `sl` | yes |
 | `destination_sign` | string | `lt0` | yes |
@@ -53,12 +53,15 @@ The raw snapshots become one table that is fast to read, with one row per positi
 ### Rules
 
 - **Repeated position:** the same `vehicle_id`, `captured_at` and `line_id` in the same hour. The one with the earliest `planned_at` stays. Inside one snapshot, the first one in the file stays.
-- **Invalid position:** one without a valid value for `vehicle_id`, `captured_at` or `line_id`. It is not written, and it is counted. Each hour with invalid positions creates one `WARNING`.
+- **Invalid position:** one that is not an object, or without a valid value for `vehicle_id`, `captured_at` or `line_id`. A time without a zone is not valid, and one in another zone is converted to UTC. It is not written, and it is counted. Each hour with invalid positions creates one `WARNING`.
 - A wrong type in any other column becomes null. The row stays.
-- **Snapshot that cannot be read** (damaged gzip, invalid JSON or no list of lines): an `ERROR` with the file name, and the other snapshots of the hour are processed.
+- **Snapshot that cannot be read** (damaged gzip, invalid JSON, no list of lines, or a line without its list of vehicles): an `ERROR` with the file name, and the other snapshots of the hour are processed.
 - A snapshot with no vehicles is valid. An hour with only empty snapshots gives a file with the columns and zero rows.
-- If all the snapshots of an hour fail, no file is written and an older file of that hour stays.
-- Temporary files and files with other names in the raw folder are ignored.
+- If all the snapshots of an hour fail, no file is written, an older file of that hour stays, and `path` is null.
+- `snapshots_read` does not count the failed ones. An hour without snapshots creates no `INFO` record.
+- If the raw folder does not exist, the command ends with exit code 1 and an `ERROR`.
+- If a snapshot is damaged after its hour was processed, processing again writes a file without its rows.
+- Temporary files, files with a time of another hour and files with other names in the raw folder are ignored.
 - The raw files are never changed.
 
 ### New dependency
