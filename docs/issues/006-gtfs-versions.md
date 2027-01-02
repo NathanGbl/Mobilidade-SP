@@ -84,6 +84,16 @@ One row is one line of the original file, in one version. The key is the key of 
 3. **Every column is text.** This layer keeps what SPTrans published. The silver layer (Module 3) chooses the types.
 4. A single bad row refuses the whole version, because part of a schedule would give wrong comparisons later.
 
+## Known limits
+
+Decide the first two before the second version is loaded.
+
+- **The order of the loads matters.** Versions are compared only when they arrive. If an older version arrives late, the result can be different from loading them in order of date.
+- **There is no command to correct a wrong date.** Loading the same file with a later date answers "Nothing to do", and the wrong date stays.
+- **The Parquet files do not list the versions.** A table that is missing in a version has no folder for it, so a search in that table alone can find an older version. Only the raw folders have the full list.
+- **Column names are kept as published.** Names that Spark or Delta refuse would only fail later.
+- **A trip that passes midnight** belongs to the day when it started, which can have another version than the calendar day of the position.
+
 ## Out of scope
 
 - Automatic download, and a check for new versions.

@@ -91,3 +91,33 @@ Files: `src/mobilidade_sp/positions_parquet.py` and `write_complete_file` in `sr
 4. **Important, with real data: do `destination_sign` and `origin_sign` say the truth?** See `lt0` and `lt1` in `snapshot_to_rows`.
    - Hint: find a `line_code` that appears with `direction` 1 and 2. Do the two signs change places? If not, can "destination" be true for both?
 5. **Optional: strange values in the key.** See decisions 6 to 8 of the issue.
+
+## Issue 006: GTFS versions
+
+File: `src/mobilidade_sp/gtfs_load.py`.
+
+### Questions
+
+1. **Prediction.** `stop_times.txt` has one header, 250,000 rows and three lines with no characters. In `convert_table`, how many batches are written, and how many rows does the last one have? What number does `rows_by_table` show? If the very last row has one value too many, which files exist after the command ends?
+2. **Prediction.** In Module 3 you join one day of positions with `trips`, and `trips` has three stored versions. You join only on the line, and forget `valid_from`. What happens to the number of rows, and would any error appear?
+3. **Decision.** `find_same_version` compares the bytes of the two ZIPs, not the rows of the tables. Describe a case where SPTrans publishes the same schedule and the command still creates a new version. What would that do to the history of each line in Module 4? What would be harder if the code compared the rows?
+4. **Decision.** The end of a version is not stored. Which files would need to change if it were stored, and which item of the definition of done would that break?
+5. **Failure.** The disk becomes full after the ZIP and two tables are written. What does the next command answer if you run it with the same file and the same date? And with the same file and a later date? In the second case, does the message "Nothing to do" tell you that tables are missing?
+
+### Open points to decide
+
+1. **Important, before the second version: the order of the loads changes the history.** See `find_same_version`.
+   - Hint: A and B are different schedules. Load A on 2 January, A on 1 February, then B on 15 January. Then do the same in order of date: A, B, A. Write the stored versions in each case. Which schedule is used for 10 February?
+   - Look up: late-arriving data, backfill.
+2. **Important, before the second version: a wrong date has no way out.** See the "Nothing to do" message in `load_version`.
+   - Hint: the schedule starts on 10 January, but you typed 2 January. You load the same file again with the right date. What does the command answer, and which schedule do the positions of 5 January get? Is it the same if you typed a date that is too late?
+   - Look up: correcting an immutable record, runbook.
+3. **Important, before the silver layer: the Parquet files alone do not say which versions exist.** See `write_tables`.
+   - Hint: the January version has `frequencies`, and the February one does not. Someone looks in `frequencies` for the version of 15 February. Which one do they get?
+   - Look up: as-of join, and a table that lists the versions.
+4. **Important, before the upload: a column name can pass here and fail in Spark.** See `read_header`.
+   - Hint: think of `stop_id` with `Stop_ID`, `a b`, and a column named `valid_from`. First look at the real header names.
+   - Look up: `spark.sql.caseSensitive`, Delta column mapping, `mergeSchema`.
+5. **Important, before the silver layer: the day of a position may not be the day of its trip.**
+   - Hint: a new version starts on 1 February. A bus is seen at 01:10 on that day, on a trip with the time `25:10:00`. On which day did the trip start, and which version has it?
+   - Look up: service day in the GTFS specification.
