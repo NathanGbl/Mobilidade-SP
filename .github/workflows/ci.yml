@@ -37,3 +37,16 @@ jobs:
 
       - name: Run the tests
         run: uv run pytest
+
+      - name: Build the image
+        run: docker build --tag collector .
+
+      # Without settings the program must end with exit code 1 and say which one is missing.
+      # This proves that the image has Python, the libraries and our code.
+      - name: Check that the container starts
+        run: |
+          exit_code=0
+          log=$(docker run --rm --network none collector) || exit_code=$?
+          echo "exit code $exit_code: $log"
+          test "$exit_code" -eq 1
+          echo "$log" | jq --exit-status '.level == "ERROR" and (.message | contains("OLHO_VIVO_ACCESS_TOKEN"))'
