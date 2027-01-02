@@ -80,7 +80,8 @@ If `id -u` or `id -g` prints another number, write it in `.env` as `COLLECTOR_UI
   write in `data/raw`, so stop one before you start the other.
 - After a crash the collector starts again alone. After a restart of the machine it does too, if
   Docker itself starts with the machine. After `docker compose stop` it stays stopped.
-- Stopping can take up to 3 minutes, because a snapshot that is running finishes first.
+- Stopping can take up to 3 minutes, because a snapshot that is running finishes first. After
+  that, Docker kills the collector, and the next start records the gap.
 - If the API refuses the token, the collector ends and Docker starts it again, until you fix the
   token in `.env` and run `docker compose up -d`.
 
