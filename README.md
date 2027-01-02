@@ -9,8 +9,8 @@ The data comes from two SPTrans sources:
 - **GTFS:** the official schedule, with lines, stops and timetables.
 
 **Status:** the project is at the start. The collector saves the position of every bus every
-2 minutes in files on your machine, with Docker or with one command. Another command turns
-these files into Parquet tables.
+2 minutes in files on your machine, with Docker or with one command. Other commands turn these
+files into Parquet tables, and store each version of the schedule.
 
 ## Install
 
@@ -217,3 +217,54 @@ cat data/parquet/$day/hour=*/*.parquet | wc -c
 ```
 
 Part of the difference is not compression: the Parquet files have no repeated positions.
+
+## Load the schedule (GTFS)
+
+SPTrans publishes a new schedule from time to time. This command stores each version next to the
+older ones, so a position of January can be compared with the schedule of January.
+
+1. Log in to the [developer area of SPTrans](https://www.sptrans.com.br/desenvolvedores/) and
+   download the GTFS file, a ZIP. The command never downloads it for you.
+2. Choose the first day when this version is valid, as a calendar day in São Paulo.
+3. Run the command with that day and the path of the file:
+
+```bash
+uv run python -m mobilidade_sp.gtfs_load --date 2027-01-02 --file ~/Downloads/gtfs.zip
+```
+
+It copies the ZIP without changing it, and writes one Parquet file per table. As in
+[Convert the positions to Parquet](#convert-the-positions-to-parquet), it runs with uv, needs no
+token, and uses `RAW_DATA_DIR` and `PARQUET_DATA_DIR`:
+
+```text
+data/raw/gtfs/valid_from=2027-01-02/gtfs.zip
+data/parquet/gtfs/routes/valid_from=2027-01-02/routes.parquet
+data/parquet/gtfs/stop_times/valid_from=2027-01-02/stop_times.parquet
+```
+
+- **The same file again** creates no new version. With the same date, the tables are written
+  again. With a later date, nothing is written if no other version started between the two dates,
+  and the logs say which version has this content.
+- **Another file on a date that already has one** is refused. A stored version never changes.
+- **Without `--file`**, the stored ZIP of that date is converted again. Use this if a write failed
+  in the middle, for example because the disk was full.
+- **One mistake refuses the whole file**, such as a row with fewer values than the header. Nothing is
+  written, and the logs name the table and the line.
+- The exit code is 0 if the version is stored and converted, or if nothing had to change. It is 1
+  if something failed, and the logs say what. It is 2 if the arguments are wrong.
+
+Every column is text, as SPTrans published it, and an empty value is null. Times can pass midnight:
+`25:10:00` is 01:10 of the next day.
+
+### Find the version of a given day
+
+A version is valid until the day before the next one starts. So the version of a day is the one with
+the latest `valid_from` that is not after that day:
+
+```bash
+day=2027-01-15
+(cd data/raw/gtfs && ls -d valid_from=*/gtfs.zip) | awk -v last="valid_from=$day/gtfs.zip" '$0 <= last' | tail -n 1
+```
+
+It prints nothing if the day is before the first version. This day is in São Paulo, but the folders
+of the positions are in UTC: the positions of 00:00 to 02:59 UTC belong to the day before.
