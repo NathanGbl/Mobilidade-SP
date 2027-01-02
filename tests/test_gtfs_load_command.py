@@ -8,7 +8,7 @@ from pathlib import Path
 import pyarrow.parquet as pq
 import pytest
 from conftest import parse_json_lines
-from gtfs_zip import MINIMAL, MINIMAL_ROWS, files_in, gtfs
+from gtfs_zip import MINIMAL, MINIMAL_ROWS, files_in, gtfs, info_names_the_day
 
 MODULE = "mobilidade_sp.gtfs_load"
 TIMEOUT_SECONDS = 60
@@ -78,9 +78,10 @@ def assert_success(result: subprocess.CompletedProcess[str]) -> None:
 
 
 def error_of(result: subprocess.CompletedProcess[str]) -> str:
-    """Check that the command failed with an ERROR. Returns the ERROR records."""
+    """Check that the command failed with an ERROR. Returns the ERROR messages."""
     assert result.returncode == 1, result.stdout + result.stderr
-    errors = [log for log in logs_of(result) if log["level"] == "ERROR"]
+    # Only the message: the time of a record could have the expected date or line.
+    errors = [log["message"] for log in logs_of(result) if log["level"] == "ERROR"]
     assert errors
     return str(errors)
 
@@ -157,8 +158,7 @@ def test_content_of_the_closest_earlier_version_ends_with_exit_code_0(
 
     assert_success(result)
     assert stored(tmp_path) == before
-    logs = logs_of(result)
-    assert any(log["level"] == "INFO" and "2027-01-02" in str(log) for log in logs)
+    assert info_names_the_day("2027-01-02", logs_of(result))
 
 
 # Failure

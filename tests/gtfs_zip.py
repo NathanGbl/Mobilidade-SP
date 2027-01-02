@@ -45,3 +45,12 @@ def files_in(folder: Path) -> dict[str, tuple[bytes, int]]:
         for path in sorted(folder.rglob("*"))
         if path.is_file()
     }
+
+
+def info_names_the_day(day: str, logs: list[dict[str, object]]) -> bool:
+    """Look for a day in the INFO records, but not in the time of the record."""
+    return any(
+        day in str({name: value for name, value in log.items() if name != "timestamp"})
+        for log in logs
+        if log["level"] == "INFO"
+    )

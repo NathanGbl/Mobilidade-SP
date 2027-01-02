@@ -11,7 +11,14 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from gtfs_zip import MINIMAL, MINIMAL_ROWS, files_in, gtfs, zip_files
+from gtfs_zip import (
+    MINIMAL,
+    MINIMAL_ROWS,
+    files_in,
+    gtfs,
+    info_names_the_day,
+    zip_files,
+)
 
 from mobilidade_sp.gtfs_load import GtfsError, GtfsResult, load_version
 
@@ -471,6 +478,12 @@ def test_quotes_can_have_commas_line_breaks_and_quotes_inside(tmp_path: Path) ->
     assert result.rows_by_table["stops"] == 2
 
 
+def test_every_row_can_have_quotes_around_and_inside_its_values(tmp_path: Path) -> None:
+    load(tmp_path, gtfs(stops='"id","name"\n"S1","a ""b"""\n"S2","c ""d"""\n'))
+
+    assert rows(tmp_path, "stops") == [("S1", 'a "b"'), ("S2", 'c "d"')]
+
+
 def test_utf8_with_bom_gives_the_same_table_as_without(tmp_path: Path) -> None:
     text = "stop_id,stop_name\nS1,Praça da Sé\n"
 
@@ -556,6 +569,15 @@ def test_table_with_bad_text_or_header_is_refused_with_its_name(
     message = refuse(tmp_path, gtfs(**{table: text}))
 
     assert has_word(table, message)
+
+
+def test_text_that_is_not_utf8_is_refused_with_table_and_line(tmp_path: Path) -> None:
+    text = b"id,name\n" + b"a,b\n" * 15 + b"x,\xff\n" + b"a,b\n" * 5
+
+    message = refuse(tmp_path, gtfs(stops=text))
+
+    assert has_word("stops", message)
+    assert has_word("17", message)
 
 
 @pytest.mark.parametrize("table", ["stops", "shapes"])
@@ -761,7 +783,7 @@ def test_same_bytes_on_a_later_date_name_the_version_to_complete(
     assert stored(tmp_path) == before
     assert (result.valid_from, dict(result.rows_by_table)) == (DAY, {})
     new = read_logs()[logs_before:]
-    assert any(log["level"] == "INFO" and "2027-01-02" in str(log) for log in new)
+    assert info_names_the_day("2027-01-02", new)
 
 
 # Logs
@@ -790,7 +812,7 @@ def test_info_record_says_which_version_already_has_the_content(
     load(tmp_path, A, date(2027, 2, 1))
 
     new = read_logs()[logs_before:]
-    assert any(log["level"] == "INFO" and "2027-01-02" in str(log) for log in new)
+    assert info_names_the_day("2027-01-02", new)
 
 
 # Comparison with a reading that does not use the code of this issue
