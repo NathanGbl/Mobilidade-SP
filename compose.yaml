@@ -1,0 +1,27 @@
+services:
+  collector:
+    build: .
+    # Gives all the variables of .env to the program.
+    env_file: .env
+    environment:
+      # Wins over the value in .env, which is a folder of the machine, not of the container.
+      RAW_DATA_DIR: /app/data/raw
+    # The owner of the files in ./data. Compose also reads these two variables from .env.
+    user: "${COLLECTOR_UID:-1000}:${COLLECTOR_GID:-1000}"
+    volumes:
+      - type: bind
+        source: ./data
+        target: /app/data
+        bind:
+          # If ./data does not exist, fail. By default Docker creates it as root, and then
+          # the collector cannot write in it.
+          create_host_path: false
+    restart: unless-stopped
+    # The snapshot that is running finishes first. The default of 10 seconds is too short
+    # for a slow API.
+    stop_grace_period: 3m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"

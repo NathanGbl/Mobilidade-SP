@@ -1,0 +1,1 @@
+Keeps this folder in Git, so that Docker does not create it as root.

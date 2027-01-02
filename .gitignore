@@ -20,4 +20,7 @@ __pycache__/
 
 # Collected data. The leading slash limits the rule to the repository root,
 # so a future package such as src/mobilidade_sp/data/ would still be committed.
-/data/
+# The * ignores what is inside the folder, not the folder. Git cannot bring back a file
+# from an ignored folder, and .gitkeep must be in Git.
+/data/*
+!/data/.gitkeep
