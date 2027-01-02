@@ -26,6 +26,7 @@ select = [
     "I",  # isort: import order
     "B",  # bugbear: code that is valid but probably wrong
     "UP", # pyupgrade: old syntax that Python 3.12 replaces
+    "DTZ", # datetimez: dates and times without a time zone
 ]
 
 [tool.pytest.ini_options]
