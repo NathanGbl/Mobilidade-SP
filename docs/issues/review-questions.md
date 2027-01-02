@@ -38,3 +38,29 @@ Files: `src/mobilidade_sp/collector.py`, `src/mobilidade_sp/raw_storage.py` and 
 4. **Optional: the cleanup after a failed write has no test.** See the `finally` block of `RawStorage.save_snapshot`.
    - Hint: the reviewer removed the cleanup, and all the tests still passed. Which existing test already creates the right situation but does not look at the whole folder?
    - Look up: mutation testing.
+
+## Issue 004: container
+
+Files: `Dockerfile`, `.dockerignore`, `compose.yaml` and `.github/workflows/ci.yml`.
+
+### Questions
+
+1. **Prediction.** You change one line in `collector.py` and run `docker compose up -d --build`. Which steps of the `Dockerfile` run again, and which come from the cache? What changes if you add a library to `pyproject.toml` instead?
+2. **Decision.** The `Dockerfile` has two stages that start from the same Python image. Why not use only one? What would be in the final image that is not there now?
+3. **Decision.** `.dockerignore` refuses everything and then accepts a short list. The more common way is to list what to refuse. Which mistake does each way allow when someone adds a new file with a secret?
+4. **Failure.** You forget to create `.env` and run `docker compose up -d`. Then you create it, but leave the token empty, and run the command again. What happens each time? Which one makes Docker try again and again?
+5. **Failure.** Someone deletes the whole `data/` folder and runs `docker compose up -d`. What happens, and which lines of `compose.yaml` decide it? Why is that better than the default of Docker?
+
+### Open points to decide
+
+1. **Important: a refused token is tried every 2 minutes.** See `restart:` in `compose.yaml` and decision 1 of the issue.
+   - Hint: the token is refused at 02:00, 02:02 and 02:04, and Docker starts the program again in less than a second. Write the list of logins until 02:20. Is the limit of 3 still a limit?
+   - Look up: Docker restart policies.
+2. **Important: the container can be "Up" and save nothing.** See `compose.yaml`.
+   - Hint: what does "Up" prove? Which failures look the same from outside?
+   - Look up: Docker `HEALTHCHECK`. An alert is planned for Module 7.
+3. **Optional: the CI does not test `compose.yaml`.**
+   - Hint: imagine a wrong `target` in the volume, `restart` removed, and the `USER` line deleted from the `Dockerfile`. Which ones make the CI fail?
+4. **Optional: the container receives every variable of `.env`.**
+   - Hint: which secrets may enter this file in later modules?
+   - Look up: principle of least privilege.
