@@ -137,6 +137,7 @@ Each planned time since the first run is in a snapshot or in a gap, except when 
 ## Known limits
 
 - **Wrong clock.** The loop trusts the clock of the machine. If the clock goes back, the loop waits until it reaches the next planned time again, without a gap. If a file has a date in the future, `collector_stopped` gaps are not written until that date.
+- **Slow headers.** The 30 seconds are checked while the body arrives. A server that sends its headers one byte at a time is not stopped.
 - **Damaged folder.** A complete gap line without the expected fields, or a file with another name pattern in an hour folder, stops the program at the start with an `ERROR`, until a person fixes it.
 
 ## Out of scope
