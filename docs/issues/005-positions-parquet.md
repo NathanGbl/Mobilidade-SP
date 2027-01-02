@@ -68,6 +68,8 @@ The raw snapshots become one table that is fast to read, with one row per positi
 
 `pyarrow`, the reference library for Parquet in Python. It writes the exact types above. DuckDB and Polars were the alternatives: DuckDB arrives in Module 4, where its SQL is needed.
 
+The collector does not use `pyarrow`, so its container image must not contain it. After `uv sync --locked`, the command and the tests still work on the machine and in the CI.
+
 ## Grain and key
 
 One row is one position of one vehicle on one line, as first seen in that hour. Key inside a file: `vehicle_id`, `captured_at`, `line_id`. The same position can still appear in two hours, when a vehicle stops sending near the change of hour. The silver layer (Module 3) removes those.
@@ -83,6 +85,7 @@ One row is one position of one vehicle on one line, as first seen in that hour. 
 - [ ] A failure while writing leaves the older file untouched.
 - [ ] The rows of the Parquet file match the positions of the raw files, in a comparison that does not use the code of this issue.
 - [ ] The README explains the command and the columns, and shows how to compare the size of the JSON and Parquet files.
+- [ ] The image of the collector does not contain `pyarrow`, and the collector still starts in it.
 - [ ] The CI job `check` passes.
 
 ## Decisions to confirm
@@ -91,6 +94,11 @@ One row is one position of one vehicle on one line, as first seen in that hour. 
 2. Positions without a vehicle, time or line are counted and left out. The quarantine comes in Module 7, and the raw file always keeps them.
 3. Coordinates outside São Paulo stay. The silver layer refuses them.
 4. Folders use the planned time, not `captured_at`. So one raw folder always gives one Parquet folder, and processing again is simple.
+
+5. If some snapshots of an hour cannot be read, the new file replaces the older one without their rows, even if the problem is temporary. The exit code is 1, and processing again after the problem is solved brings the rows back.
+6. A coordinate that is `NaN`, infinite or too large becomes null, and so does a text that cannot be written in UTF-8. An id such as `11000.0` is invalid. A negative number as an id is accepted.
+7. A strange `captured_at`, such as a time in 1970 or 2099, stays. The silver layer refuses it.
+8. Two positions with the same key and different coordinates count as repeated, and the first one stays.
 
 ## Out of scope
 
