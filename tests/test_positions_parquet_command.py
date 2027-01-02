@@ -25,6 +25,21 @@ resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
 runpy.run_module("{MODULE}", run_name="__main__", alter_sys=True)
 """
 
+# Runs the real command, but there is no memory to read a snapshot with vehicle 666.
+# This needs the program to read the JSON with the `json` module.
+PROGRAM_WITHOUT_MEMORY = f"""
+import json, runpy
+real_loads = json.loads
+
+def loads(text, *args, **kwargs):
+    if "666" in str(text):
+        raise MemoryError
+    return real_loads(text, *args, **kwargs)
+
+json.loads = loads
+runpy.run_module("{MODULE}", run_name="__main__", alter_sys=True)
+"""
+
 
 def snapshot(*vehicles: object) -> bytes:
     """An answer of the API with one line and these vehicle numbers."""
@@ -43,11 +58,8 @@ def save(tmp_path: Path, planned_at: str, content: bytes) -> Path:
 
 
 def run(
-    tmp_path: Path, *arguments: str, file_limit: int | None = None
+    tmp_path: Path, *arguments: str, program: tuple[str, ...] = ("-m", MODULE)
 ) -> subprocess.CompletedProcess[str]:
-    program = ["-m", MODULE]
-    if file_limit is not None:
-        program = ["-c", PROGRAM_WITH_FILE_LIMIT, str(file_limit)]
     return subprocess.run(
         [sys.executable, *program, *arguments],
         # There is no token here: the command must not need one.
@@ -227,6 +239,32 @@ def test_hour_where_all_snapshots_fail_ends_with_exit_code_1_and_no_file(
     assert result.returncode == 1
 
 
+def test_raw_folder_that_does_not_exist_ends_with_exit_code_1_and_an_error(
+    tmp_path: Path,
+) -> None:
+    result = run(tmp_path, "--date", "2027-01-01")
+
+    assert result.returncode == 1
+    [error] = [log for log in logs_of(result) if log["level"] == "ERROR"]
+    assert str(tmp_path / "raw") in str(error)
+    assert parquet_files(tmp_path) == []
+
+
+def test_hour_folder_that_cannot_be_listed_is_a_failure_and_not_an_empty_hour(
+    tmp_path: Path,
+) -> None:
+    save(tmp_path, "2027-01-01T03:00", snapshot(2))
+    # A file in the place of the folder fails for every user. A folder without
+    # permission would not fail for root.
+    (tmp_path / "raw/posicoes/date=2027-01-01/hour=02").write_bytes(b"")
+
+    result = run(tmp_path, "--date", "2027-01-01")
+
+    assert parquet_files(tmp_path) == [hour_file(tmp_path, "2027-01-01", "03")]
+    assert result.returncode == 1
+    assert "ERROR" in [log["level"] for log in logs_of(result)]
+
+
 def test_failed_write_keeps_the_older_file_and_processes_the_other_hours(
     tmp_path: Path,
 ) -> None:
@@ -241,13 +279,28 @@ def test_failed_write_keeps_the_older_file_and_processes_the_other_hours(
     save(tmp_path, "2027-01-01T01:00", snapshot(*many))
     save(tmp_path, "2027-01-01T03:00", snapshot(3))
 
-    result = run(tmp_path, "--date", "2027-01-01", file_limit=50_000)
+    limited = ("-c", PROGRAM_WITH_FILE_LIMIT, "50000")
+    result = run(tmp_path, "--date", "2027-01-01", program=limited)
 
     later = hour_file(tmp_path, "2027-01-01", "03")
     # Hour 01 had no older file, so it must not have a file now.
     assert parquet_files(tmp_path) == [older, later]
     assert older.read_bytes() == before
     assert vehicles_in(later) == [3]
+    assert result.returncode == 1
+    assert "ERROR" in [log["level"] for log in logs_of(result)]
+
+
+def test_hour_that_fails_with_an_unexpected_error_does_not_stop_the_others(
+    tmp_path: Path,
+) -> None:
+    save(tmp_path, "2027-01-01T02:00", snapshot(666))
+    save(tmp_path, "2027-01-01T03:00", snapshot(3))
+
+    without_memory = ("-c", PROGRAM_WITHOUT_MEMORY)
+    result = run(tmp_path, "--date", "2027-01-01", program=without_memory)
+
+    assert parquet_files(tmp_path) == [hour_file(tmp_path, "2027-01-01", "03")]
     assert result.returncode == 1
     assert "ERROR" in [log["level"] for log in logs_of(result)]
 

@@ -353,7 +353,9 @@ def test_position_captured_in_another_hour_stays_in_the_hour_of_the_planned_time
     assert column(tmp_path, "captured_at") == [at("01:59:50")]
 
 
-def test_hour_without_snapshots_writes_nothing(tmp_path: Path) -> None:
+def test_hour_without_snapshots_writes_nothing_and_logs_nothing(
+    tmp_path: Path, read_logs: ReadLogs
+) -> None:
     save(tmp_path, "03:00", body(line(vehicle())))
 
     result = convert(tmp_path)
@@ -361,6 +363,7 @@ def test_hour_without_snapshots_writes_nothing(tmp_path: Path) -> None:
     assert result.path is None
     assert numbers(result) == dict.fromkeys(NUMBERS, 0)
     assert files_in(tmp_path / "parquet") == []
+    assert read_logs() == []
 
 
 def test_result_cannot_be_changed(tmp_path: Path) -> None:
@@ -450,6 +453,15 @@ def test_vehicle_as_number_and_as_text_is_the_same_vehicle(tmp_path: Path) -> No
     assert result.rows_repeated == 1
 
 
+def test_line_as_number_and_as_text_is_the_same_line(tmp_path: Path) -> None:
+    save(tmp_path, "02:04", body(line(vehicle(), cl="1234"), line(vehicle(), cl=1234)))
+
+    result = convert(tmp_path)
+
+    assert column(tmp_path, "line_id") == [1234]
+    assert result.rows_repeated == 1
+
+
 @pytest.mark.parametrize(
     "other",
     [
@@ -502,9 +514,15 @@ def test_same_position_in_two_hours_stays_in_both(tmp_path: Path) -> None:
         pytest.param(line(vehicle(ta="yesterday")), id="time_wrong_text"),
         pytest.param(line(vehicle(ta="2027-02-30T02:03:30Z")), id="time_impossible"),
         pytest.param(line(vehicle(ta=1798769010)), id="time_number"),
+        pytest.param(line(vehicle(ta="2027-01-01T02:03:30")), id="time_without_zone"),
+        pytest.param(line(None), id="position_null"),
+        pytest.param(line("11000"), id="position_text"),
+        pytest.param(line([11000]), id="position_list"),
         pytest.param(line(vehicle(), cl=MISSING), id="line_missing"),
         pytest.param(line(vehicle(), cl=None), id="line_null"),
         pytest.param(line(vehicle(), cl="ABC"), id="line_wrong_text"),
+        pytest.param(line(vehicle(), cl=""), id="line_empty_text"),
+        pytest.param(line(vehicle(), cl="12²"), id="line_superscript"),
         pytest.param(line(vehicle(), cl=True), id="line_boolean"),
         pytest.param(line(vehicle(), cl=2**63), id="line_too_big_for_int64"),
     ],
@@ -666,6 +684,17 @@ DAMAGED = [
     pytest.param(gzip.compress(b'{"l": {"cl": 1}}'), id="lines_not_a_list"),
     pytest.param(gzip.compress(b"[]"), id="body_is_a_list"),
     pytest.param(gzip.compress(b"null"), id="body_is_null"),
+    # The good line of these snapshots is not used either.
+    pytest.param(gzip.compress(body(line(vehicle(99)), None)), id="line_is_null"),
+    pytest.param(
+        gzip.compress(body(line(vehicle(99)), line(vs=None))), id="vehicles_null"
+    ),
+    pytest.param(
+        gzip.compress(body(line(vehicle(99)), line(vs=MISSING))), id="vehicles_missing"
+    ),
+    pytest.param(
+        gzip.compress(body(line(vehicle(99)), line(vs={}))), id="vehicles_not_a_list"
+    ),
 ]
 
 
@@ -686,25 +715,57 @@ def test_damaged_snapshot_is_an_error_and_the_others_are_processed(
     assert "20270101T020600Z.json.gz" in str(error)
 
 
+def test_snapshot_that_the_disk_cannot_read_does_not_stop_the_others(
+    tmp_path: Path, read_logs: ReadLogs
+) -> None:
+    save(tmp_path, "02:04", body(line(vehicle(1))))
+    # Reading a folder as a file gives an OSError, like a problem of the disk.
+    unreadable = save(tmp_path, "02:06", b"")
+    unreadable.unlink()
+    unreadable.mkdir()
+
+    result = convert(tmp_path)
+
+    assert column(tmp_path, "vehicle_id") == [1]
+    assert (result.snapshots_read, result.snapshots_failed) == (1, 1)
+    [error] = [log for log in read_logs() if log["level"] == "ERROR"]
+    assert unreadable.name in str(error)
+
+
 @pytest.mark.parametrize(
-    "strange",
+    "position",
     [
-        pytest.param(body(None), id="line_is_null"),
-        pytest.param(body(line(vs=None)), id="vehicles_null"),
-        pytest.param(body(line(vs=MISSING)), id="vehicles_missing"),
-        pytest.param(body(line(None)), id="vehicle_is_null"),
+        pytest.param('{"p": 1, "ta": "T", "py": NaN, "px": Infinity}', id="nan"),
+        pytest.param('{"p": 1, "ta": "T", "py": 1e999, "px": 1}', id="infinite"),
+        pytest.param(f'{{"p": 1, "ta": "T", "py": 1{"0" * 400}}}', id="huge_number"),
+        pytest.param(f'{{"p": 1, "ta": "T", "py": 1{"0" * 5000}}}', id="5000_digits"),
+        pytest.param(f'{{"p": "1{"0" * 5000}", "ta": "T"}}', id="5000_digits_as_text"),
+        pytest.param('{"p": 11000.0, "ta": "T"}', id="vehicle_with_zero_fraction"),
+        pytest.param('{"p": -1, "ta": "T"}', id="negative_vehicle"),
+        pytest.param('{"p": 1, "ta": "0001-01-01T00:00:00+14:00"}', id="year_zero"),
+        pytest.param('{"p": "\\ud800", "ta": "\\ud800"}', id="half_character_in_key"),
     ],
 )
-def test_snapshot_with_a_strange_shape_does_not_stop_the_others(
-    strange: bytes, tmp_path: Path
-) -> None:
-    # The issue does not say how to count these. It says that the others continue.
-    save(tmp_path, "02:04", strange)
-    save(tmp_path, "02:06", body(line(vehicle(2))))
+def test_strange_value_does_not_stop_the_hour(position: str, tmp_path: Path) -> None:
+    # The issue does not say what each value becomes, so this checks only the others.
+    text = '{"hr": "23:04", "l": [{"cl": 1, "vs": [POSITION]}]}'
+    position = position.replace('"T"', '"2027-01-01T02:03:30Z"')
+    save(tmp_path, "02:04", text.replace("POSITION", position).encode())
+    save(tmp_path, "02:06", body(line(vehicle(77))))
 
     convert(tmp_path)
 
-    assert column(tmp_path, "vehicle_id") == [2]
+    assert 77 in column(tmp_path, "vehicle_id")
+
+
+def test_half_of_a_character_in_a_text_does_not_stop_the_hour(tmp_path: Path) -> None:
+    # JSON can have it, but no file can: it does not exist in UTF-8.
+    save(tmp_path, "02:04", body(line(vehicle(1), c="\ud800"), hr="\ud800"))
+    save(tmp_path, "02:06", body(line(vehicle(77))))
+
+    convert(tmp_path)
+
+    assert 77 in column(tmp_path, "vehicle_id")
 
 
 def test_hour_where_all_the_snapshots_fail_writes_no_file(tmp_path: Path) -> None:
@@ -714,7 +775,21 @@ def test_hour_where_all_the_snapshots_fail_writes_no_file(tmp_path: Path) -> Non
     result = convert(tmp_path)
 
     assert files_in(tmp_path / "parquet") == []
+    assert result.path is None
     assert numbers(result) == dict.fromkeys(NUMBERS, 0) | {"snapshots_failed": 2}
+
+
+def test_hour_where_all_the_snapshots_fail_still_creates_one_info_record(
+    tmp_path: Path, read_logs: ReadLogs
+) -> None:
+    save(tmp_path, "02:04", b"not json")
+    save(tmp_path, "02:06", b"{}")
+
+    convert(tmp_path)
+
+    [info] = [log for log in read_logs() if log["level"] == "INFO"]
+    expected = dict.fromkeys(NUMBERS, 0) | {"snapshots_failed": 2}
+    assert {name: info.get(name) for name in NUMBERS} == expected
 
 
 def test_older_file_stays_when_all_the_snapshots_fail(tmp_path: Path) -> None:
@@ -723,8 +798,9 @@ def test_older_file_stays_when_all_the_snapshots_fail(tmp_path: Path) -> None:
     before = (tmp_path / "parquet" / HOUR_FILE).read_bytes()
     raw_file.write_bytes(b"damaged later")
 
-    convert(tmp_path)
+    result = convert(tmp_path)
 
+    assert result.path is None
     assert (tmp_path / "parquet" / HOUR_FILE).read_bytes() == before
 
 
@@ -738,6 +814,11 @@ OTHER_NAMES = [
     "20270101T020600Z (1).json.gz",
     "notes.json.gz",
     ".DS_Store",
+    # The times of another hour and of another day.
+    "20270101T030000Z.json.gz",
+    "20261231T020600Z.json.gz",
+    # Python also reads this one as 02:06:00, but the collector always writes the zeros.
+    "20270101T2600Z.json.gz",
 ]
 
 
