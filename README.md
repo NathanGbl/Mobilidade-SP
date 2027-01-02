@@ -9,7 +9,7 @@ The data comes from two SPTrans sources:
 - **GTFS:** the official schedule, with lines, stops and timetables.
 
 **Status:** the project is at the start. The collector saves the position of every bus every
-2 minutes in files on your machine. Running it in Docker is the next step.
+2 minutes in files on your machine, with Docker or with one command.
 
 ## Install
 
@@ -30,7 +30,8 @@ uv run ruff format --check .
 uv run pytest
 ```
 
-The CI runs the same commands on every pull request to `main`. They do not need an API token.
+The CI runs the same commands on every pull request to `main`, and also builds the Docker
+image. Nothing there needs an API token.
 
 ## Settings
 
@@ -54,7 +55,36 @@ It prints the reference time, the number of lines, the number of vehicles and th
 body in bytes. It saves nothing. If something fails, it prints the reason and ends with exit
 code 1. A short failure of the API is tried again, so the command can take some time to answer.
 
-## Run the collector
+## Run the collector with Docker
+
+This is the way to leave it running. You need [Docker](https://docs.docker.com/engine/install/)
+with Compose, but not uv or Python. Get the code with `git clone` and create `.env` as in
+[Settings](#settings).
+
+The files in `data/` will belong to the user number 1000, the first user of most Linux machines.
+If `id -u` or `id -g` prints another number, write it in `.env` as `COLLECTOR_UID` or
+`COLLECTOR_GID` before you start. With the wrong number, the collector cannot write the files.
+
+| To | Run in the folder of the project |
+| --- | --- |
+| start | `docker compose up -d` |
+| see if it is running | `docker compose ps` |
+| follow the logs (Ctrl+C leaves the logs, not the collector) | `docker compose logs -f` |
+| stop | `docker compose stop` |
+| update the code | `git pull` and then `docker compose up -d --build` |
+| use a new value of `.env` | `docker compose up -d` |
+
+- The files are in `data/raw`, as explained in [Where the files are](#where-the-files-are). They
+  stay there when the container is removed.
+- **Use only one collector per folder.** The container and the command of the next section both
+  write in `data/raw`, so stop one before you start the other.
+- After a crash the collector starts again alone. After a restart of the machine it does too, if
+  Docker itself starts with the machine. After `docker compose stop` it stays stopped.
+- Stopping can take up to 3 minutes, because a snapshot that is running finishes first.
+- If the API refuses the token, the collector ends and Docker starts it again, until you fix the
+  token in `.env` and run `docker compose up -d`.
+
+## Run the collector without Docker
 
 ```bash
 uv run --env-file .env python -m mobilidade_sp.collector
