@@ -94,7 +94,6 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
-    { name = "pyarrow" },
 ]
 
 [package.dev-dependencies]
@@ -102,18 +101,19 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
 ]
+parquet = [
+    { name = "pyarrow" },
+]
 
 [package.metadata]
-requires-dist = [
-    { name = "httpx", specifier = ">=0.29.0" },
-    { name = "pyarrow", specifier = ">=27.0.0" },
-]
+requires-dist = [{ name = "httpx", specifier = ">=0.29.0" }]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "ruff", specifier = ">=0.17.8" },
 ]
+parquet = [{ name = "pyarrow", specifier = ">=27.0.0" }]
 
 [[package]]
 name = "packaging"

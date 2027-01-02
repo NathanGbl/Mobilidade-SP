@@ -158,6 +158,9 @@ uv run python -m mobilidade_sp.positions_parquet --date 2027-01-01 --end-date 20
 The first command converts one day and the second one an interval, with its last day. The dates
 are in UTC, as in the folders of the raw files. It needs no token and never changes the raw files.
 
+It runs on your machine with uv, as in [Install](#install), also if the collector runs with Docker.
+The image of the collector does not have `pyarrow`, the library that writes Parquet.
+
 It reads `data/raw` and writes one file per hour in `data/parquet`, which Git ignores:
 
 ```text
